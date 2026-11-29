@@ -1,6 +1,12 @@
 # PromoMag v23: fact-accuracy pipeline
 
-Status: **in review — not deployed.** Nothing here has been pushed to n8n.
+Status: **deployed 29 Nov 2026** to `1LoD338PhT6pNglJ` (n8n version `794fb777-ee50-4ba4-8575-71c8ea139c69`, from commit `82a7603`). Roll back by restoring version `af2ef786-1887-48e5-a9e0-7223d36159bf` in n8n's version history.
+
+### Staging test (29 Nov 2026)
+Run on an inactive copy built from the commit, manual trigger, Config `testTopic` (Naboo).
+- **Execution 1556** (commit `2fe05c4`): found two bugs, both fixed in `82a7603`. `Pick Source URLs` used `new URL()`, which the n8n Code-node sandbox does not provide, so every Bing result was dropped and all three topics were skipped. The test hook compared `$execution.mode` with `'manual'`, but n8n reports manual runs as `'test'`. The fallback loop, skip notice and run log worked.
+- **Execution 1558** (commit `82a7603`): Bing → 2 sources (naboo.app, Business Travel News), 12,000 characters, 5 grounded facts, 0 rejected. The first fact check found 1 partial claim; after one revision, 9/9 claims were supported. The approval message showed the summary and the Reject button. **Reject** was tapped through the resume URL: the draft was dropped, its image (media 2405) deleted, the notice sent and a row logged (`outcome: rejected`, `openaiTokens: 11853`). The Naboo draft met the pass criteria: all 20 staff retained, half equity and half debt, "undisclosed" only for the price, no Series B causation, no bracket tags. It did not mention the Naboo UK name.
+- **Not exercised live:** the 3-hour reminder and the final timeout, and Publish (the sources list, tags and duplicate guard). These are covered by `scripts/tests/promomag-v23-nodes.test.js`; the first 07:00 run after the deploy exercises them for real.
 
 ## Why
 Published articles contained invented stories and wrong facts: misread figures, wrong attribution, wrong timelines, invented causation, "undisclosed" claims about details a source had disclosed, fake `[Outlet, Month Year]` citations and stale roles. The run that produced the Naboo/pro-ven post (executions 1433–1437, 27 Oct) shows the root cause. The writer's only input was a brief built from Google News RSS **headlines**. It contained "The deal was finalized after Naboo's successful Series B funding", which is an inference no source makes. The writer turned that into "the €58.7 million Series B funding round that facilitated this acquisition". Nothing ever read the articles.
