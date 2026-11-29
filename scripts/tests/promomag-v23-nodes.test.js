@@ -32,8 +32,10 @@ function run(name, { input = [], runData = {}, runIndex = 0, mode = 'trigger', s
   };
   const inputItems = wrap(input);
   const $input = { all: () => inputItems, first: () => inputItems[0], item: inputItems[0] };
-  const fn = new Function('$', '$input', '$json', '$runIndex', '$execution', '$getWorkflowStaticData', codeOf(name));
-  return fn($, $input, (inputItems[0] || {}).json, runIndex, { id: '9999', mode }, () => staticData);
+  // URL is passed as undefined: the n8n Code-node sandbox has no URL global (that is why Pick Source
+  // URLs found no sources in staging execution 1556).
+  const fn = new Function('$', '$input', '$json', '$runIndex', '$execution', '$getWorkflowStaticData', 'URL', codeOf(name));
+  return fn($, $input, (inputItems[0] || {}).json, runIndex, { id: '9999', mode }, () => staticData, undefined);
 }
 
 let passed = 0;
@@ -216,6 +218,28 @@ test('Build Run Log records a published run with tags and tokens', () => {
     'Fact Check': [[{ usage: { total_tokens: 7000 } }]], 'Extract Dossier': [[{ usage: { total_tokens: 6000 } }], [{ usage: { total_tokens: 5000 } }]] } })[0].json;
   assert.strictEqual(out.outcome, 'published'); assert.strictEqual(out.tagsAttached, 3); assert.strictEqual(out.openaiTokens, 18000);
   assert.strictEqual(out.topic, 'Post T'); assert.strictEqual(out.sourceCount, 2);
+});
+
+// ------------------------------------------------------------------ Sandbox regressions (staging execution 1556)
+test('Pick Source URLs finds publisher URLs in a real Bing RSS item without a URL global', () => {
+  const xml = '<rss><channel><item><title>What\u2019s Bringing Tropical Sea Turtle Nests North?</title>' +
+    '<link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;aid=&amp;tid=6b0c&amp;url=https%3a%2f%2finsideclimatenews.org%2fnews%2f29112026%2folive-ridley-sea-turtles-nesting-north%2f&amp;c=1038&amp;mkt=en-gb</link>' +
+    '<pubDate>Sun, 29 Nov 2026 02:01:00 GMT</pubDate><News:Source>Inside Climate News</News:Source></item></channel></rss>';
+  const search = { kind: 'news', chatId: 1, isScheduled: true, topicTitle: 'Tropical Sea Turtles Nesting Further North', primary: '', sourcesLine: '' };
+  const out = run('Pick Source URLs', { input: [{ data: xml }], runData: { Config: [[{ cfg: CFG }]], 'Build Source Search': [[search]] } });
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].json.host, 'insideclimatenews.org');
+  assert.strictEqual(out[0].json.url, 'https://insideclimatenews.org/news/29112026/olive-ridley-sea-turtles-nesting-north/');
+});
+test('a manual run (n8n mode "test") uses the Config test topic; a scheduled run does not', () => {
+  const sc = (mode) => run('Scheduled Config', { mode, runData: { Config: [[{ cfg: CFG }]] } })[0].json.useTestTopic;
+  assert.strictEqual(sc('test'), true);
+  assert.strictEqual(sc('trigger'), false);
+  assert.strictEqual(sc('production'), false);
+});
+test('no Code node uses the URL global', () => {
+  const offenders = wf.nodes.filter(n => n.type === 'n8n-nodes-base.code' && /new URL\(/.test(n.parameters.jsCode || '')).map(n => n.name);
+  assert.deepStrictEqual(offenders, []);
 });
 
 // ------------------------------------------------------------------ Wiring
