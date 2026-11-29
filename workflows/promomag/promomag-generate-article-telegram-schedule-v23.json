@@ -57,7 +57,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// SINGLE SOURCE OF TRUTH for PromoMag settings. Both triggers pass through this node, and every\n// other node reads it with $('Config').first().json.cfg - change chat IDs or categories here only.\nconst CFG = {\n  ownerChatId: 8271099427,\n  authorisedChatIds: [8271099427],\n  defaultCategoryId: 1,\n  // WordPress category IDs verified against https://promomag.co.uk/wp-json/wp/v2/categories\n  categories: {\n    'business-finance':   { label: 'Business',      wpId: 2,    keywords: ['business', 'finance'],     query: 'business OR finance news' },\n    'entertainment-arts': { label: 'Entertainment', wpId: 105,  keywords: ['entertainment', 'arts'],   query: 'entertainment OR arts OR culture news' },\n    'environment-nature': { label: 'Environment',   wpId: 162,  keywords: ['environment', 'nature'],   query: 'environment OR nature OR climate news' },\n    'science-technology': { label: 'Science',       wpId: 296,  keywords: ['science', 'technology'],   query: 'science OR technology OR AI news' },\n    'politics-global':    { label: 'Politics',      wpId: 5325, keywords: ['politics', 'global'],      query: 'UK politics OR global news OR parliament OR international affairs' }\n  },\n  // The daily scheduled run takes the next category in this list (by day of year).\n  // Leave a single slug here to pin the schedule to one category.\n  scheduleRotation: ['business-finance', 'science-technology', 'entertainment-arts', 'environment-nature', 'politics-global'],\n  // Full-text research for the chosen topic. Limits protect the OpenAI rate limit: every 1,000\n  // characters of source text is ~250 input tokens, read twice (dossier + fact check).\n  research: {\n    maxSources: 4,\n    maxCharsPerSource: 6000,\n    maxTotalChars: 18000,\n    minFacts: 4,\n    // 'jina' fetches through r.jina.ai (main text, no key needed); 'direct' fetches the page and\n    // strips HTML in Build Source Pack. Switch here if the reader service is unavailable.\n    reader: 'jina',\n    // Ranked above news coverage when found.\n    primaryDomains: ['gov.uk', 'parliament.uk', 'nhs.uk', 'ons.gov.uk', 'bankofengland.co.uk', 'europa.eu',\n      'prnewswire.com', 'businesswire.com', 'globenewswire.com', 'newswire.ca', 'sec.gov']\n  },\n  models: { dossier: 'gpt-4o', factCheck: 'gpt-4o', revise: 'gpt-4o' },\n  // Test hook: used ONLY by a manual run started from the Schedule Trigger (never by the 07:00\n  // production run). Skips topic research and runs sourcing, dossier, writer and fact check on\n  // this story. Set to null to disable.\n  testTopic: {\n    title: 'Naboo acquires UK meetings and events specialist pro-ven',\n    search: 'Naboo acquires pro-ven',\n    primary: 'Naboo',\n    category: 'business-finance'\n  }\n};\n\nreturn $input.all().map((item, i) => ({ json: { ...item.json, cfg: CFG }, pairedItem: { item: i } }));\n"
+        "jsCode": "// SINGLE SOURCE OF TRUTH for PromoMag settings. Both triggers pass through this node, and every\n// other node reads it with $('Config').first().json.cfg - change chat IDs or categories here only.\nconst CFG = {\n  ownerChatId: 8271099427,\n  authorisedChatIds: [8271099427],\n  defaultCategoryId: 1,\n  // WordPress category IDs verified against https://promomag.co.uk/wp-json/wp/v2/categories\n  categories: {\n    'business-finance':   { label: 'Business',      wpId: 2,    keywords: ['business', 'finance'],     query: 'business OR finance news' },\n    'entertainment-arts': { label: 'Entertainment', wpId: 105,  keywords: ['entertainment', 'arts'],   query: 'entertainment OR arts OR culture news' },\n    'environment-nature': { label: 'Environment',   wpId: 162,  keywords: ['environment', 'nature'],   query: 'environment OR nature OR climate news' },\n    'science-technology': { label: 'Science',       wpId: 296,  keywords: ['science', 'technology'],   query: 'science OR technology OR AI news' },\n    'politics-global':    { label: 'Politics',      wpId: 5325, keywords: ['politics', 'global'],      query: 'UK politics OR global news OR parliament OR international affairs' }\n  },\n  // The daily scheduled run takes the next category in this list (by day of year).\n  // Leave a single slug here to pin the schedule to one category.\n  scheduleRotation: ['business-finance', 'science-technology', 'entertainment-arts', 'environment-nature', 'politics-global'],\n  // Full-text research for the chosen topic. Limits protect the OpenAI rate limit: every 1,000\n  // characters of source text is ~250 input tokens, read twice (dossier + fact check).\n  research: {\n    maxSources: 4,\n    maxCharsPerSource: 6000,\n    maxTotalChars: 18000,\n    minFacts: 4,\n    // 'jina' fetches through r.jina.ai (main text, no key needed); 'direct' fetches the page and\n    // strips HTML in Build Source Pack. Switch here if the reader service is unavailable.\n    reader: 'jina',\n    // Ranked above news coverage when found.\n    primaryDomains: ['gov.uk', 'parliament.uk', 'nhs.uk', 'ons.gov.uk', 'bankofengland.co.uk', 'europa.eu',\n      'prnewswire.com', 'businesswire.com', 'globenewswire.com', 'newswire.ca', 'sec.gov']\n  },\n  models: { dossier: 'gpt-4o', factCheck: 'gpt-4o', revise: 'gpt-4o' },\n  // Freshness and repeat rules. A story whose newest dated fact is older than maxEventAgeDays is\n  // stale and is not written. Topics whose title shares at least repeatOverlap of its key words with\n  // a post from the last recentPostDays are treated as already covered.\n  freshness: { maxEventAgeDays: 14, recentPostDays: 30, repeatOverlap: 0.6 },\n  // The 07:00 run tries up to this many topics (TOPIC 1, then 2, ...) before skipping the day.\n  schedule: { maxTopicAttempts: 3 },\n  // Shown above the list of source links at the bottom of every article.\n  sourcesDisclaimer: 'This article is based on reporting by the publications listed below, and the source articles can be found here:',\n  // Test hook: used ONLY by a manual run started from the Schedule Trigger (never by the 07:00\n  // production run). Skips topic research and runs sourcing, dossier, writer and fact check on\n  // this story. Set to null to disable.\n  testTopic: {\n    title: 'Naboo acquires UK meetings and events specialist pro-ven',\n    search: 'Naboo acquires pro-ven',\n    primary: 'Naboo',\n    category: 'business-finance'\n  }\n};\n\nreturn $input.all().map((item, i) => ({ json: { ...item.json, cfg: CFG }, pairedItem: { item: i } }));\n"
       },
       "name": "Config",
       "type": "n8n-nodes-base.code",
@@ -1020,7 +1020,7 @@
       "parameters": {
         "resume": "webhook",
         "limitWaitTime": true,
-        "resumeAmount": 6,
+        "resumeAmount": 3,
         "options": {},
         "resumeUnit": "hours"
       },
@@ -1378,7 +1378,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Scheduled runs take TOPIC 1 - the Research Agent is told to rank strongest first. A manual test\n// run takes the Config test topic instead and skips research entirely.\nconst cfg = $('Scheduled Config').first().json;\nlet topic;\nif (cfg.useTestTopic) {\n  const t = $('Config').first().json.cfg.testTopic;\n  topic = { title: t.title, body: 'Title: ' + t.title + '\\nPrimary: ' + t.primary + '\\nSearch: ' + t.search };\n} else {\n  const research = $('Parse Research Output').first().json;\n  const topics = research.topics || [];\n  if (!topics.length) {\n    throw new Error('Scheduled run: research produced no usable topics. ' + (research.researchError || 'The agent returned no parsable TOPIC blocks.'));\n  }\n  topic = topics[0];\n}\nreturn [{ json: { chatId: cfg.chatId, isScheduled: true, topic } }];\n"
+        "jsCode": "// Scheduled runs take the strongest topic first (the Research Agent ranks them). Topics that repeat\n// a recent PromoMag post are skipped. If a topic then fails the dossier stage (no readable sources,\n// too few confirmed facts, or a stale story), the run loops back here and takes the next one, up to\n// Config schedule.maxTopicAttempts. $runIndex counts the attempts.\nconst cfg = $('Scheduled Config').first().json;\nconst conf = $('Config').first().json.cfg;\nconst attempt = $runIndex;\n\nif (cfg.useTestTopic) {\n  // A manual test run takes the Config test topic and skips research entirely.\n  const t = conf.testTopic;\n  const topic = { title: t.title, body: 'Title: ' + t.title + '\\nPrimary: ' + t.primary + '\\nSearch: ' + t.search };\n  return [{ json: { chatId: cfg.chatId, isScheduled: true, topic, hasTopic: true, hasMore: false, attempt, candidates: 1, repeats: [] } }];\n}\n\nconst research = $('Parse Research Output').first().json;\nconst topics = research.topics || [];\nif (!topics.length) {\n  throw new Error('Scheduled run: research produced no usable topics. ' + (research.researchError || 'The agent returned no parsable TOPIC blocks.'));\n}\n\nlet recent = [];\ntry { recent = $('Add Recent Posts').first().json.recentPosts || []; } catch (e) {}\nconst STOP = new Set(['the','a','an','of','in','on','at','to','for','with','and','or','its','as','by','from','after','over','into',\n  'new','says','said','amid','about','more','than','how','why','what','is','are','be','will','this','that','his','her','their','up','out']);\nconst tokens = (s) => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/)\n  .filter(w => w.length > 2 && !STOP.has(w)).map(w => w.length > 4 ? w.replace(/(ies|es|s)$/, '') : w));\nconst overlap = (a, b) => {\n  const A = tokens(a), B = tokens(b);\n  if (A.size < 2 || B.size < 2) return 0;\n  let n = 0; A.forEach(t => { if (B.has(t)) n++; });\n  return n / Math.min(A.size, B.size);\n};\n\nconst candidates = [];\nconst repeats = [];\nfor (const t of topics) {\n  let best = null;\n  for (const p of recent) { const o = overlap(t.title, p.title); if (!best || o > best.o) best = { o, p }; }\n  if (best && best.o >= conf.freshness.repeatOverlap) repeats.push({ title: t.title, matches: best.p.title, postId: best.p.id, date: best.p.date });\n  else candidates.push(t);\n}\n\nconst limit = Math.min(candidates.length, conf.schedule.maxTopicAttempts);\nconst topic = attempt < limit ? candidates[attempt] : null;\nreturn [{ json: {\n  chatId: cfg.chatId, isScheduled: true, topic, hasTopic: !!topic,\n  hasMore: attempt + 1 < limit, attempt, candidates: candidates.length, repeats\n}}];\n"
       },
       "name": "Auto-Select Top Topic",
       "type": "n8n-nodes-base.code",
@@ -1443,7 +1443,7 @@
     {
       "parameters": {
         "chatId": "={{ $json.chatId }}",
-        "text": "=📰 *Scheduled draft ready — {{ $json.categoryLabel }}*\n\n*{{ $json.safeTitle }}*\n\n{{ $json.safeExcerpt }}\n\n🔎 {{ $json.safeCheck }}\n{{ $json.publishNote }}\n{{ $json.imageNote }}\n\n⚠️ Nothing has been posted to PromoMag yet. Tap *Publish now* to go live, or *Let me tailor it* to keep the draft and rework it in chat. No response within 6 hours and the draft is discarded.",
+        "text": "=📰 *Scheduled draft ready — {{ $json.categoryLabel }}*\n\n*{{ $json.safeTitle }}*\n\n{{ $json.safeExcerpt }}\n\n🔎 {{ $json.safeCheck }}\n{{ $json.publishNote }}\n{{ $json.imageNote }}\n\n⚠️ Nothing has been posted to PromoMag yet. Tap *Publish now* to go live, *Let me tailor it* to keep the draft and rework it in chat, or *Reject* to discard it. I'll remind you after 3 hours; with no response within 6 hours the draft is discarded.",
         "replyMarkup": "inlineKeyboard",
         "inlineKeyboard": {
           "rows": [
@@ -1460,6 +1460,18 @@
                     "text": "✏️ Let me tailor it",
                     "additionalFields": {
                       "url": "={{ $execution.resumeUrl }}{{ $execution.resumeUrl.includes('?') ? '&' : '?' }}action=tailor&token={{ $json.approvalToken }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "❌ Reject",
+                    "additionalFields": {
+                      "url": "={{ $execution.resumeUrl }}{{ $execution.resumeUrl.includes('?') ? '&' : '?' }}action=reject&token={{ $json.approvalToken }}"
                     }
                   }
                 ]
@@ -1503,7 +1515,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const d = $('Approval Router').first().json;\nconst reason = d.tokenOk ? 'Unrecognised action.' : 'No valid approval within 6 hours.';\nreturn [{ json: { chatId: d.chatId, safeTitle: d.safeTitle || '(untitled)', reason } }];\n"
+        "jsCode": "const d = $('Approval Router').first().json;\nconst reason = d.action === 'reject' ? 'Rejected by you.'\n  : d.tokenOk ? 'Unrecognised action.'\n  : 'No valid approval within 6 hours.';\nreturn [{ json: { chatId: d.chatId, safeTitle: d.safeTitle || '(untitled)', reason, action: d.action || '', wpMediaId: Number(d.wpMediaId) || 0 } }];\n"
       },
       "name": "Drop Scheduled Article",
       "type": "n8n-nodes-base.code",
@@ -1516,8 +1528,8 @@
     },
     {
       "parameters": {
-        "chatId": "={{ $json.chatId }}",
-        "text": "=🗑️ *Scheduled draft dropped*\n\n{{ $json.safeTitle }}\n\n{{ $json.reason }} Nothing was published.",
+        "chatId": "={{ $('Drop Scheduled Article').first().json.chatId }}",
+        "text": "=🗑️ *Scheduled draft dropped*\n\n{{ $('Drop Scheduled Article').first().json.safeTitle }}\n\n{{ $('Drop Scheduled Article').first().json.reason }} Nothing was published.{{ $('Has Unused Image?').isExecuted && $('Drop Scheduled Article').first().json.wpMediaId > 0 ? ' Its unused image was removed from the media library.' : '' }}",
         "additionalFields": {
           "appendAttribution": false,
           "parse_mode": "Markdown"
@@ -1533,7 +1545,7 @@
         }
       },
       "position": [
-        10920,
+        11440,
         200
       ],
       "id": "d5fe5d26-8797-4f8d-8a46-9b1fe377dcd9",
@@ -1838,7 +1850,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Single entry to publishing for both paths: interactive (from Retrieve Stored Article) and\n// scheduled (from Approval Router). Everything downstream reads this node's output.\nconst cfg = $('Config').first().json.cfg;\nconst j = $json;\nconst isScheduled = j.source === 'scheduled';\n\nconst categoryId = j.categoryId || (cfg.categories[j.category] || {}).wpId || cfg.defaultCategoryId;\n\nconst toHtml = (raw) => String(raw || '')\n  .split('\\n')\n  .filter(line => !line.trim().match(/^#{1,6}\\s/))\n  .join('\\n')\n  .replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>')\n  .replace(/(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)/g, '<em>$1</em>')\n  .replace(/^>\\s?(.+)/gm, '<blockquote>$1</blockquote>')\n  // The scheduled writer separates paragraphs with single newlines, the interactive one with blank lines.\n  .split(isScheduled ? /\\n+/ : /\\n\\n+/)\n  .map(para => {\n    const t = para.trim();\n    if (!t) return '';\n    if (t.startsWith('<blockquote>') || t.startsWith('<p>')) return t;\n    return '<p>' + t.replace(/\\n/g, '<br>') + '</p>';\n  })\n  .filter(Boolean)\n  .join('\\n\\n');\n\n// Source links come from the fetched URLs, never from the model.\nconst esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst sources = (j.sources || []).filter(s => /^https?:\\/\\//i.test(s.url || ''));\nconst sourcesHtml = sources.length\n  ? '\\n\\n<p><em>Sources: ' + sources.map(s => '<a href=\"' + esc(s.url) + '\" rel=\"noopener\">' + esc(s.outlet || new URL(s.url).hostname) + '</a>').join('; ') + '.</em></p>'\n  : '';\nconst content = toHtml(j.content) + sourcesHtml;\n\n// Hard gates: an article that fails any of these can be saved as a draft but never published.\nconst BRACKET_TAG = /\\[[A-Z][^\\]]+,\\s+\\w+\\s+\\d{4}\\]/;\nconst blockers = [];\nif (j.verified !== true) blockers.push('the fact check did not pass (' + (j.checkSummary || 'not fact-checked') + ')');\nif (BRACKET_TAG.test(j.content || '')) blockers.push('the text contains bracket citation tags');\nif (!sources.length) blockers.push('there are no source links');\nconst wantsPublish = !!j.isPublish;\nconst status = wantsPublish && !blockers.length ? 'publish' : 'draft';\n\n// WordPress compares sanitised slugs, so sanitise before the duplicate check.\nconst slug = String(j.slug || j.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);\n\nreturn [{ json: {\n  chatId: j.chatId,\n  source: isScheduled ? 'scheduled' : 'interactive',\n  title: j.title || 'Untitled Article',\n  content,\n  slug,\n  excerpt: j.excerpt || '',\n  tags: j.tags || '',\n  categoryId,\n  wpMediaId: Number(j.wpMediaId) || 0,\n  status,\n  forcedDraftReason: wantsPublish && status === 'draft' ? blockers.join('; ') : ''\n}}];\n"
+        "jsCode": "// Single entry to publishing for both paths: interactive (from Retrieve Stored Article) and\n// scheduled (from Approval Router). Everything downstream reads this node's output.\nconst cfg = $('Config').first().json.cfg;\nconst j = $json;\nconst isScheduled = j.source === 'scheduled';\n\nconst categoryId = j.categoryId || (cfg.categories[j.category] || {}).wpId || cfg.defaultCategoryId;\n\nconst toHtml = (raw) => String(raw || '')\n  .split('\\n')\n  .filter(line => !line.trim().match(/^#{1,6}\\s/))\n  .join('\\n')\n  .replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>')\n  .replace(/(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)/g, '<em>$1</em>')\n  .replace(/^>\\s?(.+)/gm, '<blockquote>$1</blockquote>')\n  // The scheduled writer separates paragraphs with single newlines, the interactive one with blank lines.\n  .split(isScheduled ? /\\n+/ : /\\n\\n+/)\n  .map(para => {\n    const t = para.trim();\n    if (!t) return '';\n    if (t.startsWith('<blockquote>') || t.startsWith('<p>')) return t;\n    return '<p>' + t.replace(/\\n/g, '<br>') + '</p>';\n  })\n  .filter(Boolean)\n  .join('\\n\\n');\n\n// Source links come from the fetched URLs, never from the model.\nconst esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst sources = (j.sources || []).filter(s => /^https?:\\/\\//i.test(s.url || ''));\n// A one-sentence disclaimer, then one list item per source article, at the very bottom.\nconst fmtDate = (d) => { const t = Date.parse(d || ''); return isNaN(t) ? '' : new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }); };\nconst host = (u) => { try { return new URL(u).hostname.replace(/^www\\./, ''); } catch (e) { return ''; } };\nconst disclaimer = cfg.sourcesDisclaimer || 'This article is based on reporting by the publications listed below, and the source articles can be found here:';\nconst sourcesHtml = sources.length\n  ? '\\n\\n<hr>\\n<p class=\"pm-sources-note\"><em>' + esc(disclaimer) + '</em></p>\\n<ul class=\"pm-sources\">\\n' +\n    sources.map(s => '<li><a href=\"' + esc(s.url) + '\" target=\"_blank\" rel=\"noopener\">' + esc(s.outlet || host(s.url)) +\n      (s.title ? ': ' + esc(s.title) : '') + '</a>' + (fmtDate(s.published) ? ' (' + fmtDate(s.published) + ')' : '') + '</li>').join('\\n') +\n    '\\n</ul>'\n  : '';\nconst content = toHtml(j.content) + sourcesHtml;\n\n// Hard gates: an article that fails any of these can be saved as a draft but never published.\nconst BRACKET_TAG = /\\[[A-Z][^\\]]+,\\s+\\w+\\s+\\d{4}\\]/;\nconst blockers = [];\nif (j.verified !== true) blockers.push('the fact check did not pass (' + (j.checkSummary || 'not fact-checked') + ')');\nif (BRACKET_TAG.test(j.content || '')) blockers.push('the text contains bracket citation tags');\nif (!sources.length) blockers.push('there are no source links');\nconst wantsPublish = !!j.isPublish;\nconst status = wantsPublish && !blockers.length ? 'publish' : 'draft';\n\n// WordPress compares sanitised slugs, so sanitise before the duplicate check.\nconst slug = String(j.slug || j.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);\n\nreturn [{ json: {\n  chatId: j.chatId,\n  source: isScheduled ? 'scheduled' : 'interactive',\n  title: j.title || 'Untitled Article',\n  content,\n  slug,\n  excerpt: j.excerpt || '',\n  tags: j.tags || '',\n  categoryId,\n  wpMediaId: Number(j.wpMediaId) || 0,\n  status,\n  forcedDraftReason: wantsPublish && status === 'draft' ? blockers.join('; ') : ''\n}}];\n"
       },
       "name": "Prepare Post",
       "type": "n8n-nodes-base.code",
@@ -2033,7 +2045,7 @@
         "width": 760,
         "height": 640,
         "color": 4,
-        "content": "## [PROMOMAG] Generate article (telegram + schedule) v23\n**Owner:** Jonathan · **Purpose:** research, write, illustrate and publish PromoMag.co.uk articles.\n\n**Triggers**\n- Telegram bot (owner only): category → 5 researched topics → outline → stance → article → image → post/publish. Also `image <term>`, `/status`, `/reset`, `social`.\n- Daily 07:00 schedule: rotates category, publishes the top-ranked topic after Telegram approval (6h window).\n\n**Settings:** chat IDs, categories and the schedule rotation live in the **Config** node only.\n\n**Accuracy pipeline:** topic → Bing search for real article URLs → full text via reader (Config `research`) → dossier extraction with verbatim quotes, checked in code → writer (Writer LLM, temp 0.3) → fact check against the source text → one auto-revision → second check. Unverified articles can be saved as drafts but never published. Manual runs from the Schedule Trigger use Config `testTopic`.\n\n**Shared steps:** both triggers use the same research, image (Pixabay → DALL-E fallback → WP media) and publish (tags → WP post) chains.\n\n**Downstream:** WordPress REST (n8n PromoMag), OpenAI, Pixabay (key inline in *Fetch Pixabay API* until moved to a credential), Telegram, sub-workflow *PromoMag Featured Image Swap*.\n\n**Errors:** unhandled failures alert via *[SHARED] Error handler*. Source of truth: GitHub Shino007/n8n-workflows."
+        "content": "## [PROMOMAG] Generate article (telegram + schedule) v23\n**Owner:** Jonathan · **Purpose:** research, write, illustrate and publish PromoMag.co.uk articles.\n\n**Triggers**\n- Telegram bot (owner only): category → 5 researched topics → outline → stance → article → image → post/publish. Also `image <term>`, `/status`, `/reset`, `social`.\n- Daily 07:00 schedule: rotates category, skips topics PromoMag covered in the last 30 days, tries up to 3 topics until one passes sourcing, then asks for Telegram approval (Publish / Tailor / Reject; reminder at 3h, discarded at 6h, unused image deleted).\n\n**Settings:** chat IDs, categories and the schedule rotation live in the **Config** node only.\n\n**Accuracy pipeline:** topic → Bing search for real article URLs → full text via reader (Config `research`) → dossier extraction with verbatim quotes, checked in code → writer (Writer LLM, temp 0.3) → fact check against the source text → one auto-revision → second check. Stories older than 14 days are not written. Unverified articles can be saved as drafts but never published. Every article ends with a one-sentence disclaimer and a list of its source articles. Manual runs from the Schedule Trigger use Config `testTopic`.\n\n**Shared steps:** both triggers use the same research, image (Pixabay → DALL-E fallback → WP media) and publish (tags → WP post) chains.\n\n**Downstream:** WordPress REST (n8n PromoMag), OpenAI, Pixabay (key inline in *Fetch Pixabay API* until moved to a credential), Telegram, sub-workflow *PromoMag Featured Image Swap*.\n\n**Run log:** one row per run in the n8n data table `promomag_run_log` (executions are pruned after 14 days).\n\n**Errors:** unhandled failures alert via *[SHARED] Error handler*. Source of truth: GitHub Shino007/n8n-workflows."
       },
       "name": "Overview",
       "type": "n8n-nodes-base.stickyNote",
@@ -2215,7 +2227,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Normalise for quote matching: case, whitespace, curly quotes and dashes vary between the\n// reader output and what a model copies back.\nconst norm = (s) => String(s || '').toLowerCase()\n  .replace(/[‘’‚′]/g, \"'\").replace(/[“”„″]/g, '\"')\n  .replace(/[‐-―−]/g, '-').replace(/ /g, ' ')\n  .replace(/[*_`]/g, '').replace(/\\s+/g, ' ').trim();\n// A quote counts as found if it appears verbatim (after normalising), or if one source sentence\n// contains at least 90% of its words - this tolerates a dropped comma, not a changed figure.\nconst words = (s) => norm(s).replace(/[^a-z0-9%$£€.\\- ]/g, ' ').split(/\\s+/)\n  .map(w => w.replace(/^[.\\-]+|[.\\-]+$/g, '')).filter(w => w.length > 1);\nconst quoteFound = (quote, text) => {\n  const q = norm(quote);\n  if (q.length < 12) return false;\n  const t = norm(text);\n  if (t.includes(q)) return true;\n  const qw = words(quote);\n  if (qw.length < 4) return false;\n  const nums = qw.filter(w => /\\d/.test(w));\n  for (const sent of t.split(/(?<=[.!?])\\s+|\\n+/)) {\n    const sw = new Set(words(sent));\n    const hit = qw.filter(w => sw.has(w)).length / qw.length;\n    // Every figure in the quote must be in the sentence: 90% overlap must not pass a changed number.\n    if (hit >= 0.9 && nums.every(n => sw.has(n))) return true;\n  }\n  return false;\n};\n\nconst cfg = $('Config').first().json.cfg;\nconst pack = $('Build Source Pack').first().json;\nconst sources = pack.sources || [];\nconst byId = Object.fromEntries(sources.map(s => [s.id, s]));\nconst chatId = pack.chatId;\nconst isScheduled = pack.isScheduled;\n\nlet d = {};\nlet llmError = '';\ntry {\n  const content = $json.choices && $json.choices[0] && $json.choices[0].message.content;\n  if (content) d = JSON.parse(content);\n  else if ($json.error) llmError = String($json.error.message || $json.error).slice(0, 200);\n} catch (e) { llmError = 'dossier JSON did not parse'; }\n\n// Keep only items whose quote is really in the cited source. This is what stops invented facts,\n// misread figures and made-up URLs: the URL comes from the fetch, never from the model.\nconst rejected = [];\nconst ground = (arr, label) => (Array.isArray(arr) ? arr : []).filter(x => {\n  const s = byId[x.source_id];\n  const ok = !!s && quoteFound(x.quote, s.text);\n  if (!ok) rejected.push(label + ': ' + String(x.claim || x.detail || x.event || x.name || '').slice(0, 80));\n  return ok;\n}).map(x => ({ ...x, url: byId[x.source_id].url, outlet: byId[x.source_id].outlet, published: byId[x.source_id].published }));\n\nconst facts = ground(d.facts, 'fact');\nconst people = ground(d.people, 'person');\nconst prior = ground(d.prior_events, 'prior event');\nconst disclosed = ground(d.disclosed_details, 'detail');\nconst notDisclosed = ground(d.explicitly_not_disclosed, 'not disclosed');\nconst conflicts = Array.isArray(d.conflicts) ? d.conflicts : [];\n\nconst sufficient = facts.length >= cfg.research.minFacts;\nconst usedIds = new Set([...facts, ...people, ...prior, ...disclosed, ...notDisclosed].map(x => x.source_id));\nconst usedSources = sources.filter(s => usedIds.has(s.id));\n\n// Plain-text dossier for the writer. No bracketed IDs: the writer copies whatever format it sees.\nconst L = [];\nL.push('TOPIC: ' + pack.topicTitle);\nif (d.headline_event) L.push('CORE EVENT: ' + d.headline_event);\nL.push('', 'SOURCES');\nusedSources.forEach(s => L.push('- ' + s.outlet + (s.isPrimary ? ' (primary source)' : '') + ', published ' + (s.published || 'date unknown')));\nL.push('', 'FACTS (each confirmed verbatim in a source; the quote is the exact source wording)');\nfacts.forEach((f, i) => L.push((i + 1) + '. ' + f.claim + '\\n   Source: ' + f.outlet + (f.event_date ? ' | event date: ' + f.event_date : '') + '\\n   Quote: \"' + f.quote + '\"'));\nif (people.length) { L.push('', 'PEOPLE (role as stated at the time of the event)'); people.forEach(p => L.push('- ' + p.name + ': ' + p.role_at_event + ' (' + p.outlet + ')')); }\nif (prior.length) { L.push('', 'EARLIER EVENTS (with the date the source gives)'); prior.forEach(p => L.push('- ' + p.event + ': ' + (p.date || 'date not stated') + ' (' + p.outlet + ')')); }\nif (disclosed.length) { L.push('', 'DISCLOSED DETAILS (what the sources say happens next)'); disclosed.forEach(x => L.push('- ' + x.detail + ' (' + x.outlet + ')')); }\nL.push('', 'EXPLICITLY NOT DISCLOSED (only items a source says were withheld)');\nif (notDisclosed.length) notDisclosed.forEach(x => L.push('- ' + x.detail + ' (' + x.outlet + ': \"' + x.quote + '\")'));\nelse L.push('- none');\nif (conflicts.length) { L.push('', 'CONFLICTS BETWEEN SOURCES'); conflicts.forEach(c => L.push('- ' + c.detail)); }\nconst dossierText = L.join('\\n');\n\nconst dossier = {\n  topicTitle: pack.topicTitle, text: dossierText, facts, people, prior, disclosed, notDisclosed,\n  sources: usedSources.map(s => ({ id: s.id, url: s.url, outlet: s.outlet, published: s.published, text: s.text })),\n  rejected, sufficient\n};\n\nif (!isScheduled) {\n  const sd = $getWorkflowStaticData('global');\n  if (sufficient) sd['dossier_' + chatId] = dossier;\n  else delete sd['dossier_' + chatId];\n}\n\nconst reason = !sources.length ? 'no source article could be found and read' + (pack.fetchNotes && pack.fetchNotes.length ? ' (' + pack.fetchNotes.join('; ') + ')' : '')\n  : llmError ? 'dossier extraction failed: ' + llmError\n  : 'only ' + facts.length + ' fact(s) could be confirmed in the source text (minimum ' + cfg.research.minFacts + ')';\n\nreturn [{ json: {\n  chatId, isScheduled, sufficient,\n  route: (isScheduled ? 'sched_' : 'chat_') + (sufficient ? 'ok' : 'fail'),\n  reason: sufficient ? '' : reason,\n  dossier,\n  stats: { sources: sources.length, sourceChars: pack.sourceChars, facts: facts.length, rejected: rejected.length }\n}}];\n"
+        "jsCode": "// Normalise for quote matching: case, whitespace, curly quotes and dashes vary between the\n// reader output and what a model copies back.\nconst norm = (s) => String(s || '').toLowerCase()\n  .replace(/[‘’‚′]/g, \"'\").replace(/[“”„″]/g, '\"')\n  .replace(/[‐-―−]/g, '-').replace(/ /g, ' ')\n  .replace(/[*_`]/g, '').replace(/\\s+/g, ' ').trim();\n// A quote counts as found if it appears verbatim (after normalising), or if one source sentence\n// contains at least 90% of its words - this tolerates a dropped comma, not a changed figure.\nconst words = (s) => norm(s).replace(/[^a-z0-9%$£€.\\- ]/g, ' ').split(/\\s+/)\n  .map(w => w.replace(/^[.\\-]+|[.\\-]+$/g, '')).filter(w => w.length > 1);\nconst quoteFound = (quote, text) => {\n  const q = norm(quote);\n  if (q.length < 12) return false;\n  const t = norm(text);\n  if (t.includes(q)) return true;\n  const qw = words(quote);\n  if (qw.length < 4) return false;\n  const nums = qw.filter(w => /\\d/.test(w));\n  for (const sent of t.split(/(?<=[.!?])\\s+|\\n+/)) {\n    const sw = new Set(words(sent));\n    const hit = qw.filter(w => sw.has(w)).length / qw.length;\n    // Every figure in the quote must be in the sentence: 90% overlap must not pass a changed number.\n    if (hit >= 0.9 && nums.every(n => sw.has(n))) return true;\n  }\n  return false;\n};\n\nconst cfg = $('Config').first().json.cfg;\nconst pack = $('Build Source Pack').first().json;\nconst sources = pack.sources || [];\nconst byId = Object.fromEntries(sources.map(s => [s.id, s]));\nconst chatId = pack.chatId;\nconst isScheduled = pack.isScheduled;\n\nlet d = {};\nlet llmError = '';\ntry {\n  const content = $json.choices && $json.choices[0] && $json.choices[0].message.content;\n  if (content) d = JSON.parse(content);\n  else if ($json.error) llmError = String($json.error.message || $json.error).slice(0, 200);\n} catch (e) { llmError = 'dossier JSON did not parse'; }\n\n// Keep only items whose quote is really in the cited source. This is what stops invented facts,\n// misread figures and made-up URLs: the URL comes from the fetch, never from the model.\nconst rejected = [];\nconst ground = (arr, label) => (Array.isArray(arr) ? arr : []).filter(x => {\n  const s = byId[x.source_id];\n  const ok = !!s && quoteFound(x.quote, s.text);\n  if (!ok) rejected.push(label + ': ' + String(x.claim || x.detail || x.event || x.name || '').slice(0, 80));\n  return ok;\n}).map(x => ({ ...x, url: byId[x.source_id].url, outlet: byId[x.source_id].outlet, published: byId[x.source_id].published }));\n\nconst facts = ground(d.facts, 'fact');\nconst people = ground(d.people, 'person');\nconst prior = ground(d.prior_events, 'prior event');\nconst disclosed = ground(d.disclosed_details, 'detail');\nconst notDisclosed = ground(d.explicitly_not_disclosed, 'not disclosed');\nconst conflicts = Array.isArray(d.conflicts) ? d.conflicts : [];\n\nconst enoughFacts = facts.length >= cfg.research.minFacts;\n\n// Staleness: the newest dated fact is the story's date. With no dated fact, the newest source\n// publication date stands in. A story older than the limit is not news, however well sourced.\nconst maxAge = (cfg.freshness && cfg.freshness.maxEventAgeDays) || 14;\nconst toTime = (s) => { const t = Date.parse(String(s || '').slice(0, 10)); return isNaN(t) ? null : t; };\nconst factTimes = facts.map(f => toTime(f.event_date)).filter(t => t !== null);\nconst sourceTimes = sources.map(s => toTime(s.published)).filter(t => t !== null);\nconst storyTime = factTimes.length ? Math.max(...factTimes) : (sourceTimes.length ? Math.max(...sourceTimes) : null);\nconst ageDays = storyTime === null ? null : Math.floor((Date.now() - storyTime) / 86400000);\nconst stale = ageDays !== null && ageDays > maxAge;\nconst storyDate = storyTime === null ? '' : new Date(storyTime).toISOString().slice(0, 10);\n\nconst sufficient = enoughFacts && !stale;\nconst usedIds = new Set([...facts, ...people, ...prior, ...disclosed, ...notDisclosed].map(x => x.source_id));\nconst usedSources = sources.filter(s => usedIds.has(s.id));\n\n// Plain-text dossier for the writer. No bracketed IDs: the writer copies whatever format it sees.\nconst L = [];\nL.push('TOPIC: ' + pack.topicTitle);\nif (d.headline_event) L.push('CORE EVENT: ' + d.headline_event);\nL.push('', 'SOURCES');\nusedSources.forEach(s => L.push('- ' + s.outlet + (s.isPrimary ? ' (primary source)' : '') + ', published ' + (s.published || 'date unknown')));\nL.push('', 'FACTS (each confirmed verbatim in a source; the quote is the exact source wording)');\nfacts.forEach((f, i) => L.push((i + 1) + '. ' + f.claim + '\\n   Source: ' + f.outlet + (f.event_date ? ' | event date: ' + f.event_date : '') + '\\n   Quote: \"' + f.quote + '\"'));\nif (people.length) { L.push('', 'PEOPLE (role as stated at the time of the event)'); people.forEach(p => L.push('- ' + p.name + ': ' + p.role_at_event + ' (' + p.outlet + ')')); }\nif (prior.length) { L.push('', 'EARLIER EVENTS (with the date the source gives)'); prior.forEach(p => L.push('- ' + p.event + ': ' + (p.date || 'date not stated') + ' (' + p.outlet + ')')); }\nif (disclosed.length) { L.push('', 'DISCLOSED DETAILS (what the sources say happens next)'); disclosed.forEach(x => L.push('- ' + x.detail + ' (' + x.outlet + ')')); }\nL.push('', 'EXPLICITLY NOT DISCLOSED (only items a source says were withheld)');\nif (notDisclosed.length) notDisclosed.forEach(x => L.push('- ' + x.detail + ' (' + x.outlet + ': \"' + x.quote + '\")'));\nelse L.push('- none');\nif (conflicts.length) { L.push('', 'CONFLICTS BETWEEN SOURCES'); conflicts.forEach(c => L.push('- ' + c.detail)); }\nconst dossierText = L.join('\\n');\n\nconst dossier = {\n  topicTitle: pack.topicTitle, text: dossierText, facts, people, prior, disclosed, notDisclosed,\n  sources: usedSources.map(s => ({ id: s.id, url: s.url, outlet: s.outlet, title: s.title, published: s.published, text: s.text })),\n  rejected, sufficient\n};\n\nif (!isScheduled) {\n  const sd = $getWorkflowStaticData('global');\n  if (sufficient) sd['dossier_' + chatId] = dossier;\n  else delete sd['dossier_' + chatId];\n}\n\nconst reason = !sources.length ? 'no source article could be found and read' + (pack.fetchNotes && pack.fetchNotes.length ? ' (' + pack.fetchNotes.join('; ') + ')' : '')\n  : llmError ? 'dossier extraction failed: ' + llmError\n  : stale ? 'the story is stale: its newest dated fact is from ' + storyDate + ' (' + ageDays + ' days ago, limit ' + maxAge + ')'\n  : 'only ' + facts.length + ' fact(s) could be confirmed in the source text (minimum ' + cfg.research.minFacts + ')';\n\nreturn [{ json: {\n  chatId, isScheduled, sufficient,\n  route: (isScheduled ? 'sched_' : 'chat_') + (sufficient ? 'ok' : 'fail'),\n  reason: sufficient ? '' : reason,\n  dossier,\n  stats: { sources: sources.length, sourceChars: pack.sourceChars, facts: facts.length, rejected: rejected.length, storyDate, ageDays, stale }\n}}];\n"
       },
       "name": "Parse Dossier",
       "type": "n8n-nodes-base.code",
@@ -2405,7 +2417,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const mdSafe = (s) => String(s || '').replace(/[_*\\[\\]`]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst cfg = $('Scheduled Config').first().json;\nreturn [{ json: { chatId: cfg.chatId, text: '⏭️ *Scheduled run skipped - ' + cfg.categoryLabel + '*\\n\\n' + mdSafe($json.dossier && $json.dossier.topicTitle) +\n  '\\n\\n' + mdSafe($json.reason) + '. Nothing was written or published.' } }];\n"
+        "jsCode": "// Reached when no topic could be verified: every attempt failed the dossier stage, or every topic\n// repeated a recent post. Lists what was tried and why.\nconst mdSafe = (s) => String(s || '').replace(/[_*\\[\\]`]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst cfg = $('Scheduled Config').first().json;\nconst sel = $('Auto-Select Top Topic').first().json;\nconst lines = [];\nfor (let r = 0; r <= (sel.attempt || 0); r++) {\n  let d = null;\n  try { const items = $('Parse Dossier').all(0, r); d = items && items[0] && items[0].json; } catch (e) {}\n  if (d) lines.push((lines.length + 1) + '. ' + mdSafe(d.dossier && d.dossier.topicTitle) + ' - ' + mdSafe(d.reason));\n}\nconst reasons = lines.length ? lines.join('\\n') : 'No topic was left to try.';\nconst rep = (sel.repeats || []).map(x => '- ' + mdSafe(x.title) + ' (already covered: ' + mdSafe(x.matches) + ', ' + x.date + ')');\nconst text = '⏭️ *Scheduled run skipped - ' + cfg.categoryLabel + '*\\n\\n' + reasons +\n  (rep.length ? '\\n\\nSkipped as repeats of recent posts:\\n' + rep.join('\\n') : '') +\n  '\\n\\nNothing was written or published.';\nreturn [{ json: { chatId: cfg.chatId, text, skipReasons: lines.concat(rep).join(' | ').slice(0, 1000), topicsTried: lines.length } }];\n"
       },
       "name": "Format Scheduled Skip",
       "type": "n8n-nodes-base.code",
@@ -2650,7 +2662,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// The draft that leaves this node is the last one checked, with a verdict that Prepare Post enforces:\n// unverified drafts can be saved as WordPress drafts but never published.\nlet a = $('Assess Fact Check').first().json;\ntry { if ($('Assess Fact Check (2nd pass)').isExecuted) a = $('Assess Fact Check (2nd pass)').first().json; } catch (e) {}\nconst first = $('Assess Fact Check').first().json;\nconst verified = !!a.clean;\nconst revised = a.pass === 2;\n\nconst c = a.counts;\nlet summary = (verified ? '✅ Fact check passed' : '⛔ Fact check failed') +\n  (revised ? ' after one revision' : '') + ': ' + c.supported + ' of ' + c.total + ' claims supported by the sources';\nif (c.partial) summary += ', ' + c.partial + ' partial';\nif (c.unsupported) summary += ', ' + c.unsupported + ' unsupported';\nsummary += '.';\nif (revised && first.counts) summary += ' First draft had ' + (first.counts.partial + first.counts.unsupported) + ' problem claim(s).';\nconst issues = [...a.gateIssues, ...a.problems.slice(0, 3).map(p => (p.verdict === 'false' ? 'unsupported: ' : 'partial: ') + p.claim)];\nif (!verified && issues.length) summary += ' Issues: ' + issues.join('; ') + '.';\n\nreturn [{ json: {\n  chatId: a.chatId, isScheduled: a.isScheduled, output: a.output, verified, checkSummary: summary,\n  factCheck: { pass: a.pass, counts: c, problems: a.problems, gateIssues: a.gateIssues, firstPass: first.counts },\n  sources: (a.sources || []).map(s => ({ url: s.url, outlet: s.outlet, published: s.published }))\n}}];\n"
+        "jsCode": "// The draft that leaves this node is the last one checked, with a verdict that Prepare Post enforces:\n// unverified drafts can be saved as WordPress drafts but never published.\nlet a = $('Assess Fact Check').first().json;\ntry { if ($('Assess Fact Check (2nd pass)').isExecuted) a = $('Assess Fact Check (2nd pass)').first().json; } catch (e) {}\nconst first = $('Assess Fact Check').first().json;\nconst verified = !!a.clean;\nconst revised = a.pass === 2;\n\nconst c = a.counts;\nlet summary = (verified ? '✅ Fact check passed' : '⛔ Fact check failed') +\n  (revised ? ' after one revision' : '') + ': ' + c.supported + ' of ' + c.total + ' claims supported by the sources';\nif (c.partial) summary += ', ' + c.partial + ' partial';\nif (c.unsupported) summary += ', ' + c.unsupported + ' unsupported';\nsummary += '.';\nif (revised && first.counts) summary += ' First draft had ' + (first.counts.partial + first.counts.unsupported) + ' problem claim(s).';\nconst issues = [...a.gateIssues, ...a.problems.slice(0, 3).map(p => (p.verdict === 'false' ? 'unsupported: ' : 'partial: ') + p.claim)];\nif (!verified && issues.length) summary += ' Issues: ' + issues.join('; ') + '.';\n\nreturn [{ json: {\n  chatId: a.chatId, isScheduled: a.isScheduled, output: a.output, verified, checkSummary: summary,\n  factCheck: { pass: a.pass, counts: c, problems: a.problems, gateIssues: a.gateIssues, firstPass: first.counts },\n  sources: (a.sources || []).map(s => ({ url: s.url, outlet: s.outlet, title: s.title || '', published: s.published }))\n}}];\n"
       },
       "name": "Finalise Draft",
       "type": "n8n-nodes-base.code",
@@ -2808,6 +2820,518 @@
         1040,
         200
       ]
+    },
+    {
+      "parameters": {
+        "url": "=https://promomag.co.uk/wp-json/wp/v2/posts?per_page=50&status=publish&orderby=date&order=desc&_fields=id,title,slug,date,link&after={{ new Date(Date.now() - $('Config').first().json.cfg.freshness.recentPostDays * 86400000).toISOString().slice(0, 19) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "name": "Fetch Recent Posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3640,
+        900
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "jkmcRGFCJbTsbiYb",
+          "name": "n8n PromoMag"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "id": "0038addf-26c1-4649-99f3-5cb454f02cb6"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lists what PromoMag already published recently so the Research Agent does not propose the same\n// story again, and keeps the list for Auto-Select Top Topic's repeat check. If WordPress could not\n// be read, research carries on without the list.\nconst brief = $('Parse RSS and Build Brief').first().json;\nconst cfg = $('Config').first().json.cfg;\nconst r = $json || {};\nconst body = Array.isArray(r.body) ? r.body : [];\nconst decode = (s) => String(s || '').replace(/<[^>]+>/g, '').replace(/&#8217;|&#8216;|&#039;|&#39;/g, \"'\")\n  .replace(/&#8220;|&#8221;|&quot;/g, '\"').replace(/&#8211;|&#8212;/g, '-').replace(/&amp;/g, '&').trim();\nconst recentPosts = body.map(p => ({ id: p.id, title: decode(p.title && (p.title.rendered || p.title)),\n  date: String(p.date || '').slice(0, 10), link: p.link })).filter(p => p.title);\n\nlet researchInput = brief.researchInput;\nif (recentPosts.length) {\n  researchInput += '\\n\\nALREADY PUBLISHED ON PROMOMAG IN THE LAST ' + cfg.freshness.recentPostDays +\n    ' DAYS - do not propose any of these stories again, even under a new angle or title, unless there is a genuinely new development dated after the post:\\n' +\n    recentPosts.slice(0, 40).map(p => '- ' + p.title + ' (' + p.date + ')').join('\\n');\n}\nreturn [{ json: { ...brief, researchInput, recentPosts, recentPostsError: r.error ? String(r.error.message || r.error).slice(0, 200) : '' } }];\n"
+      },
+      "name": "Add Recent Posts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3900,
+        900
+      ],
+      "id": "ddc7dcaf-28d7-400c-bb3c-b763532fdbf3"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8e778b9b-e0d2-4d6e-8da1-2d6f00518ffd",
+              "leftValue": "={{ $json.hasTopic }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Have Topic?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4940,
+        400
+      ],
+      "id": "bcbe940d-6a17-433d-9230-de965516a6ad"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9bf1af4a-79b1-441d-ac31-f41f5199027d",
+              "leftValue": "={{ $('Auto-Select Top Topic').first().json.hasMore }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Try Next Topic?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        7540,
+        1600
+      ],
+      "id": "da56494b-ce05-455b-8e67-534affe419ca"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f59aec3f-2ca6-48da-ab3d-6adc8e543d3b",
+              "leftValue": "={{ !!($json.query && $json.query.action) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Answered?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        9880,
+        -300
+      ],
+      "id": "2c061808-1bd5-40d2-82b6-9afe2fc9ecb7"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Sched Store Media').first().json.chatId }}",
+        "text": "=⏰ *Reminder: scheduled draft waiting*\n\n*{{ $('Sched Store Media').first().json.safeTitle }}*\n\n🔎 {{ $('Sched Store Media').first().json.safeCheck }}\n\nNo response in 3 hours. The draft is discarded in another 3 hours unless you choose below.",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "✅ Publish now",
+                    "additionalFields": {
+                      "url": "={{ $execution.resumeUrl }}{{ $execution.resumeUrl.includes('?') ? '&' : '?' }}action=publish&token={{ $('Sched Store Media').first().json.approvalToken }}"
+                    }
+                  },
+                  {
+                    "text": "✏️ Let me tailor it",
+                    "additionalFields": {
+                      "url": "={{ $execution.resumeUrl }}{{ $execution.resumeUrl.includes('?') ? '&' : '?' }}action=tailor&token={{ $('Sched Store Media').first().json.approvalToken }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "❌ Reject",
+                    "additionalFields": {
+                      "url": "={{ $execution.resumeUrl }}{{ $execution.resumeUrl.includes('?') ? '&' : '?' }}action=reject&token={{ $('Sched Store Media').first().json.approvalToken }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "Markdown"
+        }
+      },
+      "name": "Send Approval Reminder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        10140,
+        -300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "F7kV4EHRCT4GkYho",
+          "name": "Telegram account"
+        }
+      },
+      "webhookId": "6b3555a4-568f-42d5-a753-630caf847667",
+      "id": "9905214d-f266-4c10-ac98-918a8ccdee22"
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "limitWaitTime": true,
+        "resumeAmount": 3,
+        "options": {},
+        "resumeUnit": "hours"
+      },
+      "name": "Wait for Approval (final)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        10400,
+        -300
+      ],
+      "webhookId": "e124c500-cf19-466b-a8c4-1871fc6f4d1d",
+      "id": "5dbcaf47-1cbd-4664-9e21-51fa7cd73422"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "acc94f1d-2d11-4482-aa20-1aae67082977",
+              "leftValue": "={{ $json.wpMediaId }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Has Unused Image?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        10920,
+        400
+      ],
+      "id": "7225702e-327f-4264-931e-fe585cf5a77e"
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://promomag.co.uk/wp-json/wp/v2/media/{{ $json.wpMediaId }}?force=true",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "name": "Delete Unused Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        11180,
+        400
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "jkmcRGFCJbTsbiYb",
+          "name": "n8n PromoMag"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "6b00b62d-8cce-40e6-90c5-b3c8aab92dd1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// One row per run in the n8n data table promomag_run_log. n8n prunes executions after 14 days;\n// this table keeps the outcome of every run for later review. Never fails the run.\nconst safe = (f) => { try { return f(); } catch (e) { return undefined; } };\nconst ran = (n) => safe(() => $(n).isExecuted) === true;\nconst first = (n) => (ran(n) ? safe(() => $(n).first().json) : undefined) || {};\nconst runs = (n) => { const out = []; if (!ran(n)) return out; for (let r = 0; r < 6; r++) { const it = safe(() => $(n).all(0, r)); if (!it || !it.length) break; out.push(it); } return out; };\n\nconst sched = ran('Scheduled Config') ? first('Scheduled Config') : null;\nconst runSource = sched ? (sched.useTestTopic ? 'manual-test' : 'scheduled') : 'telegram';\nconst sel = first('Auto-Select Top Topic');\nconst fin = first('Finalise Draft');\nconst router = first('Approval Router');\nconst dpa = first('Decide Post Action');\nconst pub = first('Format Publish Result');\nconst media = first('Sched Store Media');\nconst skip = first('Format Scheduled Skip');\n\nlet outcome = 'unknown';\nif (ran('Send Scheduled Skip')) outcome = 'skipped';\nelse if (ran('Drop Scheduled Article')) outcome = router.action === 'reject' ? 'rejected' : 'timed_out';\nelse if (ran('Send Tailor Handoff')) outcome = 'tailor';\nelse if (ran('Format Publish Result')) outcome = dpa.action === 'abort' ? 'aborted' : (pub.status === 'publish' ? 'published' : (pub.postId ? 'draft' : 'post_failed'));\n\nlet tokens = 0;\nfor (const n of ['Extract Dossier', 'Fact Check', 'Revise Draft', 'Fact Check (2nd pass)'])\n  for (const items of runs(n)) for (const i of items) tokens += (i.json && i.json.usage && i.json.usage.total_tokens) || 0;\n\nconst topic = first('Parse Scheduled Blocks').title || dpa.title || (sel.topic && sel.topic.title) || '';\nconst deleted = ran('Delete Unused Image') && !first('Delete Unused Image').error;\n\nreturn [{ json: {\n  executionId: String($execution.id),\n  loggedAt: new Date().toISOString(),\n  runSource,\n  outcome,\n  category: (sched && sched.categorySlug) || '',\n  topic: String(topic).slice(0, 250),\n  topicsTried: skip.topicsTried || ((sel.attempt || 0) + (sel.topic ? 1 : 0)),\n  skipReasons: skip.skipReasons || '',\n  verified: fin.verified === true,\n  checkSummary: String(fin.checkSummary || '').slice(0, 1000),\n  approvalAction: router.action || '',\n  postId: Number(pub.postId) || 0,\n  postStatus: pub.status || '',\n  postUrl: pub.link || '',\n  tagsRequested: ran('Split Tag Names') ? $('Split Tag Names').all().length : 0,\n  tagsAttached: ran('Build Post Payload') ? (first('Build Post Payload').tagIds || []).length : 0,\n  mediaId: Number(media.wpMediaId) || 0,\n  mediaDeleted: !!deleted,\n  sourceCount: (fin.sources || []).length,\n  openaiTokens: tokens\n}}];\n"
+      },
+      "name": "Build Run Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        13260,
+        600
+      ],
+      "id": "59753efd-6a6b-4e48-b51e-ebbd5eb794e8"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "jO1I86xuRyZTxqp1",
+          "cachedResultName": "promomag_run_log"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "executionId",
+              "displayName": "executionId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "loggedAt",
+              "displayName": "loggedAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "runSource",
+              "displayName": "runSource",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "outcome",
+              "displayName": "outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "topic",
+              "displayName": "topic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "topicsTried",
+              "displayName": "topicsTried",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "skipReasons",
+              "displayName": "skipReasons",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "verified",
+              "displayName": "verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "checkSummary",
+              "displayName": "checkSummary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "approvalAction",
+              "displayName": "approvalAction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "postId",
+              "displayName": "postId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "postStatus",
+              "displayName": "postStatus",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "postUrl",
+              "displayName": "postUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tagsRequested",
+              "displayName": "tagsRequested",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tagsAttached",
+              "displayName": "tagsAttached",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "mediaId",
+              "displayName": "mediaId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "mediaDeleted",
+              "displayName": "mediaDeleted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sourceCount",
+              "displayName": "sourceCount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "openaiTokens",
+              "displayName": "openaiTokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Log Run",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        13520,
+        600
+      ],
+      "onError": "continueRegularOutput",
+      "id": "d962d5b5-ec1f-4531-adc2-cd724de98ffb"
     }
   ],
   "connections": {
@@ -3295,7 +3819,7 @@
       "main": [
         [
           {
-            "node": "Research Agent",
+            "node": "Fetch Recent Posts",
             "type": "main",
             "index": 0
           }
@@ -3364,7 +3888,7 @@
       "main": [
         [
           {
-            "node": "Build Source Search",
+            "node": "Have Topic?",
             "type": "main",
             "index": 0
           }
@@ -3426,7 +3950,7 @@
       "main": [
         [
           {
-            "node": "Approval Router",
+            "node": "Answered?",
             "type": "main",
             "index": 0
           }
@@ -3484,7 +4008,7 @@
       "main": [
         [
           {
-            "node": "Send Dropped Notice",
+            "node": "Has Unused Image?",
             "type": "main",
             "index": 0
           }
@@ -3995,7 +4519,7 @@
         ],
         [
           {
-            "node": "Format Scheduled Skip",
+            "node": "Try Next Topic?",
             "type": "main",
             "index": 0
           }
@@ -4221,6 +4745,188 @@
           {
             "node": "Write Scheduled Article",
             "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Recent Posts": {
+      "main": [
+        [
+          {
+            "node": "Add Recent Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Recent Posts": {
+      "main": [
+        [
+          {
+            "node": "Research Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have Topic?": {
+      "main": [
+        [
+          {
+            "node": "Build Source Search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Scheduled Skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Try Next Topic?": {
+      "main": [
+        [
+          {
+            "node": "Auto-Select Top Topic",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Scheduled Skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answered?": {
+      "main": [
+        [
+          {
+            "node": "Approval Router",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Approval Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Approval Reminder": {
+      "main": [
+        [
+          {
+            "node": "Wait for Approval (final)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Approval (final)": {
+      "main": [
+        [
+          {
+            "node": "Approval Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Unused Image?": {
+      "main": [
+        [
+          {
+            "node": "Delete Unused Image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Dropped Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete Unused Image": {
+      "main": [
+        [
+          {
+            "node": "Send Dropped Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Run Log": {
+      "main": [
+        [
+          {
+            "node": "Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Publish Result": {
+      "main": [
+        [
+          {
+            "node": "Build Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Dropped Notice": {
+      "main": [
+        [
+          {
+            "node": "Build Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Scheduled Skip": {
+      "main": [
+        [
+          {
+            "node": "Build Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Tailor Handoff": {
+      "main": [
+        [
+          {
+            "node": "Build Run Log",
+            "type": "main",
             "index": 0
           }
         ]

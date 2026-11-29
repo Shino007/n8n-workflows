@@ -63,9 +63,27 @@ topic chosen (Telegram pick, or TOPIC 1 at 07:00, or Config testTopic on a manua
 2. **r.jina.ai** (free tier, about 20 requests/min, no key) must be reachable. If it isn't, set Config `research.reader: 'direct'`.
 3. **Telegram topic pick now takes about 1 minute** (searches, up to 4 fetches, dossier), up from about 15 s. The status message says so.
 
+## Post-review changes (29 Nov 2026)
+
+Added after reviewing every retained v23 run (executions 1517–1554, 15–29 Nov) and every post published from 27 Oct to 29 Nov. In that review all 8 run-checkable published posts carried claims found in no fetched source, 10 of 40 tags were dropped, the same Starmer story was picked on four politics days in a row, 12 of 33 days published nothing because the 6-hour approval timed out, and every timed-out run left an unused image in the media library.
+
+| Change | Why (run evidence) | Where |
+|---|---|---|
+| **Repeat check.** Posts from the last 30 days are read from WordPress before research and listed in the Research Agent's input as "do not propose again". The scheduled pick also skips any topic whose title shares ≥ 60% of its key words with one of those posts. | Posts 2366 and 2373 are the same 1 Sept story; runs 1517 and 1529 picked it again. | Fetch Recent Posts, Add Recent Posts, Auto-Select Top Topic, Config `freshness` |
+| **Staleness gate.** A story whose newest dated fact (or, with none, its newest source) is more than 14 days old fails the dossier stage with "the story is stale". Applies to both paths. | The Starmer posts reported a 1 September announcement as news in November. | Parse Dossier, Config `freshness.maxEventAgeDays` |
+| **TOPIC 2/3 fallback.** A scheduled topic that fails the dossier stage loops back to the next candidate, up to 3 attempts. The skip message lists each topic tried and why. | Without it, the stricter sourcing would skip more days. | Try Next Topic?, Have Topic?, Auto-Select Top Topic (`$runIndex` = attempt), Format Scheduled Skip, Config `schedule.maxTopicAttempts` |
+| **Reject button, reminder at 3 h.** The approval message has Publish / Tailor / Reject. With no answer after 3 hours a reminder (same buttons, same token) is sent; after another 3 hours the draft is dropped. | 7 of 15 retained runs timed out, five in a row (23–27 Nov); a deliberate skip and a missed message looked the same. | Send Approval Request, Wait for Approval (3 h), Answered?, Send Approval Reminder, Wait for Approval (final), Drop Scheduled Article |
+| **Unused image deleted.** When a draft is dropped or rejected, its uploaded image is deleted from the media library (`DELETE /wp/v2/media/{id}?force=true`). | 12 orphaned images (2351, 2360, 2369–2371, 2382, 2391, 2396–2400). | Has Unused Image?, Delete Unused Image, Send Dropped Notice |
+| **Run log.** One row per run in the n8n data table `promomag_run_log` (ID `jO1I86xuRyZTxqp1`): outcome, topic, attempts, skip reasons, fact-check verdict and summary, approval action, post ID/status/URL, tags requested vs attached, media ID and whether it was deleted, source count, and tokens used by the dossier and fact-check calls. | n8n prunes executions after 14 days, so the 27 Oct–14 Nov runs could not be reviewed. | Build Run Log, Log Run (connected after Send Publish Result, Send Dropped Notice, Send Scheduled Skip, Send Tailor Handoff) |
+| **Sources at the bottom.** Every article ends with a rule, the one-sentence disclaimer "This article is based on reporting by the publications listed below, and the source articles can be found here:", then a list of the source articles (outlet: headline, date), all linked. | Replaces the single "Sources: A; B" line. | Prepare Post, Config `sourcesDisclaimer`; titles carried through Parse Dossier and Finalise Draft |
+
+The fact-check summary was already in the approval message (🔎 line); it is now also in the reminder.
+
+Tests: `node scripts/tests/promomag-v23-nodes.test.js` runs the changed Code nodes against a mock n8n runtime, including the real escaped `term_exists` payload from execution 1521 and the Starmer titles.
+
 ## What this does not cover
 - **Social pack:** it still writes from the stored article without a fact check. It reuses only the article's own facts, but it isn't gated.
-- **Scheduled fallback:** if TOPIC 1 can't be verified, the 07:00 run skips with a Telegram notice. It doesn't yet try TOPIC 2.
+- **Scheduled fallback after the fact check:** TOPIC 2 and 3 are tried when a topic fails the *dossier* stage (no sources, too few confirmed facts, stale). A topic that passes the dossier but then fails the fact check still goes to approval as draft-only rather than looping, to keep a run's token use bounded.
 - **Stray draft:** draft post **2348** (the Naboo draft that became a duplicate) is still in WordPress. I haven't touched it; delete it in WP Admin if you don't need it.
 
 ## Test plan (after approval)
