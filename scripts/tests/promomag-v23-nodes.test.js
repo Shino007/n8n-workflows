@@ -98,7 +98,7 @@ test('all topics repeating means no topic and a skip', () => {
 });
 test('manual test run still takes the Config test topic', () => {
   const out = run('Auto-Select Top Topic', { runData: { 'Scheduled Config': [[{ ...sched, useTestTopic: true }]], Config: [[{ cfg: CFG }]] } })[0].json;
-  assert.ok(/Naboo/.test(out.topic.title)); assert.strictEqual(out.hasMore, false);
+  assert.ok(/Trump signs memo/.test(out.topic.title)); assert.strictEqual(out.hasMore, false);
 });
 
 // ------------------------------------------------------------------ Parse Dossier staleness
