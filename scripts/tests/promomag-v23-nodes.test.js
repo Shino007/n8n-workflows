@@ -182,8 +182,21 @@ test('Reject button drops the draft with its own reason and keeps the media ID f
   const d = drop(r);
   assert.strictEqual(d.reason, 'Rejected by you.'); assert.strictEqual(d.wpMediaId, 2400);
 });
-test('timeout (no query) drops as not approved within 6 hours', () => {
-  assert.strictEqual(drop(route(undefined)).reason, 'No valid approval within 6 hours.');
+test('timeout on an unverified draft drops it and says why it was not auto-published', () => {
+  assert.ok(/not published automatically because the fact check did not pass/.test(drop(route(undefined)).reason));
+});
+test('timeout on a verified draft publishes it automatically (Config switch on)', () => {
+  const r = run('Approval Router', { input: [{ ok: true }], runData: { 'Sched Store Media': [[{ ...draft, verified: true }]], Config: [[{ cfg: CFG }]] } })[0].json;
+  assert.strictEqual(r.approved, true); assert.strictEqual(r.isPublish, true); assert.strictEqual(r.autoPublished, true);
+});
+test('auto-publish can be switched off in Config', () => {
+  const off = JSON.parse(JSON.stringify(CFG)); off.schedule.autoPublishVerifiedOnTimeout = false;
+  const r = run('Approval Router', { input: [{ ok: true }], runData: { 'Sched Store Media': [[{ ...draft, verified: true }]], Config: [[{ cfg: off }]] } })[0].json;
+  assert.strictEqual(r.approved, false);
+});
+test('a clicked Reject is never overridden by auto-publish', () => {
+  const r = run('Approval Router', { input: [{ query: { action: 'reject', token: 'tok' } }], runData: { 'Sched Store Media': [[{ ...draft, verified: true }]], Config: [[{ cfg: CFG }]] } })[0].json;
+  assert.strictEqual(r.approved, false); assert.strictEqual(r.autoPublished, false);
 });
 test('wrong token cannot publish', () => {
   const r = route({ action: 'publish', token: 'nope' });
@@ -192,7 +205,11 @@ test('wrong token cannot publish', () => {
 test('approval message offers Reject and mentions the reminder', () => {
   const p = node('Send Approval Request').parameters;
   const urls = JSON.stringify(p.inlineKeyboard);
-  assert.ok(urls.includes('action=reject')); assert.ok(p.text.includes('remind you after 3 hours'));
+  assert.ok(urls.includes('action=reject')); assert.ok(p.text.includes('{{ $json.timeoutNote }}'));
+  const media = (verified) => run('Sched Store Media', { input: [{ wpMediaId: 5 }], runData: { Config: [[{ cfg: CFG }]],
+    'Parse Scheduled Blocks': [[{ chatId: 1, title: 'T', excerpt: 'E', verified, checkSummary: 'ok' }]] } })[0].json;
+  assert.ok(/remind you after 3 hours.*published automatically/.test(media(true).timeoutNote));
+  assert.ok(/remind you after 3 hours.*discarded/.test(media(false).timeoutNote));
   assert.strictEqual(node('Wait for Approval').parameters.resumeAmount, 3);
   assert.strictEqual(node('Wait for Approval (final)').parameters.resumeAmount, 3);
 });
@@ -240,6 +257,136 @@ test('a manual run (n8n mode "test") uses the Config test topic; a scheduled run
 test('no Code node uses the URL global', () => {
   const offenders = wf.nodes.filter(n => n.type === 'n8n-nodes-base.code' && /new URL\(/.test(n.parameters.jsCode || '')).map(n => n.name);
   assert.deepStrictEqual(offenders, []);
+});
+
+// ------------------------------------------------------------------ Finalise Draft auto-correction (execution 1593, 12 Dec)
+const memoSource = { url: 'https://uk.finance.yahoo.com/news/trump-signs-memo-boost-ai-214531407.html', outlet: 'Yahoo Finance UK', title: 'Trump Signs Memo', published: '2026-12-11',
+  text: 'President Donald Trump signed a memorandum on Friday aimed at strengthening US cybersecurity by increasing the use of artificial intelligence in cyber defences. ' +
+        'The memo follows a Wednesday meeting of Trump\'s AI task force with corporate and financial leaders. Senior administration officials said the memorandum breaks significant new ground.' };
+const memoBody = [
+  'President Donald Trump signed a memorandum on Friday, December 11, 2026, aimed at strengthening US cybersecurity by increasing the use of artificial intelligence in cyber defenses. The memorandum obliges companies to share more information about hacking incidents, according to senior administration officials.',
+  '',
+  'The signing of the memorandum comes in response to a series of cyberattacks, many of which have been AI-enabled. These incidents, along with various technology snafus, have undermined confidence in digital systems. The administration\'s move seeks to address these vulnerabilities by leveraging AI to bolster defenses against such threats.',
+  '',
+  'The directive within the memorandum instructs federal civilian agencies to enhance their cybersecurity measures. This includes inventorying internet-facing and high-impact systems, assessing the risks these systems face, and removing systems from the internet when possible. Additionally, agencies are encouraged to replace outdated legacy technology to better secure their networks.',
+  '',
+  'The Trump administration is also exploring additional strategies to motivate state and local governments to secure critical infrastructure assets more effectively. These considerations are part of a broader effort to ensure the resilience of the nation\'s digital infrastructure.',
+  '',
+  'The memorandum follows a recent meeting of President Trump\'s AI task force with corporate and financial leaders on December 9, 2026, highlighting the administration\'s commitment to integrating AI into national security strategies. The memorandum breaks significant new ground according to senior administration officials.'
+].join('\n');
+const memoOutput = '[BLOCK:METADATA]\nTitle: Trump Signs Memo to Enhance Cybersecurity with AI\nSlug: trump-cybersecurity-memo-ai\n[/BLOCK]\n\n[BLOCK:ARTICLE]\n' + memoBody + '\n[/BLOCK]\n\n[BLOCK:SEO]\nx\n[/BLOCK]';
+const memoProblem = { claim: "The memorandum follows a recent meeting of President Trump's AI task force with corporate and financial leaders on December 9, 2026.", verdict: 'partial',
+  evidence: "The memo follows a Wednesday meeting of Trump's AI task force with corporate and financial leaders", fix: "The memorandum follows a recent meeting of President Trump's AI task force with corporate and financial leaders on Wednesday." };
+const assess = (over) => ({ pass: 2, clean: false, counts: { total: 10, supported: 9, partial: 1, unsupported: 0 }, problems: [memoProblem], gateIssues: [],
+  chatId: 1, isScheduled: false, output: memoOutput, sources: [memoSource], ...over });
+const finalise = (a2) => run('Finalise Draft', { runData: { Config: [[{ cfg: CFG }]], 'Assess Fact Check': [[{ ...a2, pass: 1, counts: a2.counts }]], 'Assess Fact Check (2nd pass)': [[a2]] } })[0].json;
+
+test('today\'s blocked article (1593) is corrected and becomes publishable', () => {
+  const out = finalise(assess({}));
+  assert.strictEqual(out.verified, true, out.checkSummary);
+  assert.ok(out.output.includes('corporate and financial leaders on Wednesday.'));
+  assert.ok(!out.output.includes('December 9, 2026'));
+  assert.ok(out.output.includes('The memorandum breaks significant new ground'), 'neighbouring sentence kept');
+  assert.ok(/automatic correction/.test(out.checkSummary) && /changed "/.test(out.checkSummary));
+  assert.ok(out.output.startsWith('[BLOCK:METADATA]') && out.output.includes('[BLOCK:SEO]'));
+});
+test('a fix whose words are not in the sources is not used; the sentence is removed instead', () => {
+  const out = finalise(assess({ problems: [{ ...memoProblem, fix: 'The memorandum follows a secret summit in Geneva with Swiss bankers on Wednesday.' }] }));
+  assert.strictEqual(out.verified, true);
+  assert.ok(!out.output.includes('Geneva') && !out.output.includes('December 9, 2026'));
+  assert.ok(/removed "/.test(out.checkSummary));
+});
+test('a missing source or unavailable check is never auto-corrected', () => {
+  const out = finalise(assess({ gateIssues: ['fact check unavailable (OpenAI error or unparsable reply)'] }));
+  assert.strictEqual(out.verified, false); assert.ok(/Not corrected automatically/.test(out.checkSummary));
+});
+test('an article that would be gutted stays draft-only', () => {
+  const many = ['memorandum obliges companies', 'signing of the memorandum comes in response', 'directive within the memorandum instructs', 'administration is also exploring additional strategies',
+    'incidents, along with various technology snafus', 'includes inventorying internet-facing'].map(c => ({ claim: 'The ' + c, verdict: 'false', fix: 'remove' }));
+  const out = finalise(assess({ problems: many, counts: { total: 10, supported: 4, partial: 0, unsupported: 6 } }));
+  assert.strictEqual(out.verified, false); assert.ok(/too many sentences|too little/.test(out.checkSummary), out.checkSummary);
+});
+test('bracket tags and unsupported "undisclosed" sentences are stripped rather than blocking', () => {
+  const body2 = memoBody.replace('defenses.', 'defenses [Reuters, December 2026].') + '\n\nThe cost of the programme remains unclear.';
+  const out = finalise(assess({ problems: [], counts: { total: 10, supported: 10, partial: 0, unsupported: 0 }, output: memoOutput.replace(memoBody, body2),
+    gateIssues: ['bracket citation tag such as [Outlet, Month Year]', 'says something is undisclosed/unclear that no source says was withheld: "The cost of the programme remains unclear."'] }));
+  assert.strictEqual(out.verified, true, out.checkSummary);
+  assert.ok(!out.output.includes('[Reuters') && !out.output.includes('remains unclear'));
+});
+test('a clean draft passes through unchanged', () => {
+  const out = finalise(assess({ clean: true, problems: [], counts: { total: 10, supported: 10, partial: 0, unsupported: 0 } }));
+  assert.strictEqual(out.verified, true); assert.strictEqual(out.output, memoOutput); assert.ok(/^✅ Fact check passed after one revision/.test(out.checkSummary));
+});
+test('sentence splitter keeps "U.S." inside its sentence', () => {
+  const body3 = memoBody.replace('The Trump administration is also', 'The U.S. Departments of State said the Trump administration is also');
+  const p2 = { claim: 'The U.S. Departments of State said the Trump administration is also exploring additional strategies', verdict: 'false', fix: 'remove' };
+  const out = finalise(assess({ problems: [p2], output: memoOutput.replace(memoBody, body3) }));
+  assert.ok(!out.output.includes('Departments of State') && out.output.includes('These considerations are part'), out.output);
+});
+
+// ------------------------------------------------------------------ Telegram phrasing
+const stage = (text) => run('Detect Stage', { input: [{ message: { text, chat: { id: 77 } } }], runData: { Config: [[{ cfg: CFG }]] },
+  staticData: { session_77: { stage: 'ARTICLE_READY' } } })[0].json;
+test('"Can you edit and post" and "fix and publish" publish; "Post to wordpress" stays a draft', () => {
+  assert.strictEqual(stage('Can you edit and post').isPublish, true);
+  assert.strictEqual(stage('fix it and publish').isPublish, true);
+  assert.strictEqual(stage('Publish').isPublish, true);
+  assert.strictEqual(stage('Post to wordpress').isPublish, false);
+  assert.strictEqual(stage('Post to wordpress').isWPIntent, true);
+});
+
+// ------------------------------------------------------------------ Source picking (titles from runs 1562-1580)
+const pick = (topicTitle, items, primary = '') => {
+  const xml = '<rss><channel>' + items.map(([u, t]) => '<item><title>' + t + '</title><link>' + u + '</link><pubDate>Mon, 07 Dec 2026 10:00:00 GMT</pubDate></item>').join('') + '</channel></rss>';
+  return run('Pick Source URLs', { input: [{ data: xml }], runData: { Config: [[{ cfg: CFG }]], 'Build Source Search': [[{ kind: 'news', chatId: 1, isScheduled: true, topicTitle, primary, sourcesLine: '' }]] } })
+    .map(o => o.json.host).filter(Boolean);
+};
+test('homepages, travel advice and job pages are no longer picked as sources', () => {
+  assert.deepStrictEqual(pick("Malta's EU ETS Changes", [['https://www.visitmalta.com/en/', 'Visit Malta - The Official Tourism Site for Malta, Gozo and Comino'],
+    ['https://www.gov.uk/foreign-travel-advice/malta', 'Malta travel advice - GOV.UK'],
+    ['https://www.independent.com.mt/articles/2026-12-03/local-news/ets', 'Maltese consumers, industry to face additional EUR16.5m EU-imposed ETS changes cost']]),
+    ['independent.com.mt']);
+  assert.deepStrictEqual(pick('Joe Rogan Ends Political Guest Appearances on Podcast', [['https://www.joe.co.uk/', 'JOE | News, Sport, Movies and Life'],
+    ['https://www.tmz.com/2026/12/02/joe-rogan-politics-podcast/', "Joe Rogan Says He's Sick of Politics, Wants It Off His Podcast"]], 'Joe Rogan'), ['tmz.com']);
+  assert.deepStrictEqual(pick('Reboxed Secures £1.1 Million Funding for Refurbished Tech', [['https://reboxed.co/', 'Refurbished iPhones & Refurbished Samsungs: Buy & Recycle Reboxed'],
+    ['https://find-and-update.company-information.service.gov.uk/company/12084995', 'REBOXED LTD overview - Find and update company information - GOV.UK'],
+    ['https://www.businesscloud.co.uk/news/reboxed-raises-1-1m/', 'Reboxed raises £1.1m funding to launch refurbished tech mobile plans']], 'Reboxed'), ['businesscloud.co.uk']);
+  assert.deepStrictEqual(pick('Postponement of Palestinian Elections', [['https://jobs.service.gov.uk/job/123', 'View job - Committee Specialist - Education Policy'],
+    ['https://www.gov.uk/', 'Welcome to GOV.UK']]), []);
+});
+
+// ------------------------------------------------------------------ Research failure fallback, repeats, news window
+test('research with no topics falls back to recent headlines instead of failing (run 1582)', () => {
+  const d = (n) => new Date(Date.now() - n * 86400000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const brief = '1. UK-Israel relations: E1 settlement plan, trade and sanctions [The House of Commons Library] (' + d(2) + ')\n\n2. Joint statement on Iran [Canada.ca] (' + d(40) + ')\n\n3. Burson Promotes Fiona Holroyde to UK Head [Burson] (' + d(5) + ')';
+  const out = run('Auto-Select Top Topic', { runData: { 'Scheduled Config': [[sched]], Config: [[{ cfg: CFG }]], 'Parse Research Output': [[{ topics: [], researchError: '' }]],
+    'Add Recent Posts': [[{ recentPosts }]], 'Parse RSS and Build Brief': [[{ researchInput: brief }]] } })[0].json;
+  assert.strictEqual(out.hasTopic, true); assert.strictEqual(out.fromHeadlines, true);
+  assert.ok(/E1 settlement/.test(out.topic.title)); assert.strictEqual(out.candidates, 2, 'the 40-day-old headline is excluded');
+});
+test('no topics and no recent headlines gives a skip, not an error', () => {
+  const out = run('Auto-Select Top Topic', { runData: { 'Scheduled Config': [[sched]], Config: [[{ cfg: CFG }]], 'Parse Research Output': [[{ topics: [] }]],
+    'Add Recent Posts': [[{ recentPosts }]], 'Parse RSS and Build Brief': [[{ researchInput: '' }]] } })[0].json;
+  assert.strictEqual(out.hasTopic, false); assert.strictEqual(out.researchFailed, true);
+  const skip = run('Format Scheduled Skip', { runData: { 'Scheduled Config': [[sched]], 'Auto-Select Top Topic': [[out]] } })[0].json;
+  assert.ok(/Research produced no topics/.test(skip.text));
+});
+test('a new development on a covered story is not a repeat (UN Climate Talks Collapse vs post 2390)', () => {
+  const out = selectRun(['UN Climate Talks Collapse']);
+  assert.strictEqual(out.repeats.length, 0); assert.strictEqual(out.topic.title, 'UN Climate Talks Collapse');
+  assert.strictEqual(selectRun(['Keir Starmer to Stand Down as MP']).repeats.length, 1, 'plain repeats still caught');
+});
+test('the Google News feed is limited to the last 7 days', () => {
+  const out = run('Build News Query', { runData: { Config: [[{ cfg: CFG }]], 'Scheduled Config': [[{ newsQuery: 'UK politics' }]] } })[0].json;
+  assert.ok(decodeURIComponent(out.newsUrl).includes('UK politics when:7d'), out.newsUrl);
+});
+test('prompts: relative dates, British English, no closing commentary, fact-check date rule', () => {
+  for (const n of ['Write Article', 'Write Scheduled Article']) {
+    const sm = node(n).parameters.options.systemMessage;
+    assert.ok(/keep that wording/.test(sm) && /British English/.test(sm) && /No closing commentary/.test(sm), n);
+  }
+  for (const n of ['Extract Draft', 'Extract Revised Draft']) assert.ok(/correctly converts a weekday/.test(codeOf(n)), n);
+  assert.ok(/do not apologise and do not stop/.test(node('Research Agent').parameters.options.systemMessage));
 });
 
 // ------------------------------------------------------------------ Wiring
