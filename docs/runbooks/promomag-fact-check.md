@@ -105,6 +105,14 @@ Reviewed runs 1562–1597. The gate was blocking accurate articles and offered n
 
 Tests: 42 in `scripts/tests/promomag-v23-nodes.test.js`, including execution 1593's real flagged sentence and the source titles from runs 1562–1580.
 
+**Staging (12 Dec, execution 1600, test topic: the Trump AI memo).**
+- **Sourcing:** 2 sources, 4 grounded facts.
+- **Fact check pass 1:** found 1 unsupported line. The revision then added an "underscores the administration's commitment" sentence, which pass 2 flagged.
+- **Finalise Draft:** removed that sentence and verified the draft ("✅ Fact check passed after automatic correction… removed …"). The approval message said a verified draft would auto-publish at 6 hours.
+- **Reject:** dropped the draft and deleted image 2486. It was logged as `rejected`, about 11.5k tokens.
+
+**Deployed 12 Dec 2026:** n8n version `dd7db003` from commit `60ffcfc`. Roll back by restoring `794fb777`.
+
 ## What this does not cover
 - **Social pack:** it still writes from the stored article without a fact check. It reuses only the article's own facts, but it isn't gated.
 - **Scheduled fallback after the fact check:** TOPIC 2 and 3 are tried when a topic fails the *dossier* stage (no sources, too few confirmed facts, stale). A topic that passes the dossier but then fails the fact check still goes to approval as draft-only rather than looping, to keep a run's token use bounded.
