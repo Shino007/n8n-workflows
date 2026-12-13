@@ -87,6 +87,32 @@ The fact-check summary was already in the approval message (🔎 line); it is no
 
 Tests: `node scripts/tests/promomag-v23-nodes.test.js` runs the changed Code nodes against a mock n8n runtime, including the real escaped `term_exists` payload from execution 1521 and the Starmer titles.
 
+## Less rigid gate and sourcing fixes (12 Dec 2026)
+
+Reviewed runs 1562–1597. The gate was blocking accurate articles and offered no way out. On 12 Dec, the Telegram article "Trump Signs Memo to Enhance Cybersecurity with AI" (execution 1593, post 2483) was marked draft-only because one sentence gave "December 9, 2026" where the source said "Wednesday". That date was correct, and the checker had already supplied the fix. "Publish" and "Can you edit and post" only re-saved the draft. The same day, a verified scheduled article (1587, Ryanair) was discarded after 6 hours without an answer. On 10 Dec, Google News refused a research search (HTTP 429), the agent returned no topics, and the run failed with an error alert (1582). Source picking kept choosing homepages and unrelated official pages (GOV.UK, Visit Malta, JOE.co.uk, Rockefeller Center, Reboxed, Companies House).
+
+| Change | Where |
+|---|---|
+| **Automatic correction.** Claims still flagged after the revision are corrected in code: the flagged sentence is replaced with the checker's fix when ≥ 70% of the fix's words and every figure are in the source texts, otherwise removed. Bracket tags, dossier references and URLs are stripped, and unsupported "undisclosed/unclear" sentences removed. The article is verified if at least 3 paragraphs and 150 words remain and ≤ 40% of sentences changed (Config `factCheck`). Telegram and the approval message list what was changed. Draft-only remains only for a missing draft, no sources, an unavailable check, or an article that would be gutted. | Finalise Draft, Config `factCheck` |
+| **Dates.** Writers keep the source's relative wording ("on Wednesday"). The fact check counts a correctly converted weekday as supported. | Write Article, Write Scheduled Article, Extract Draft, Extract Revised Draft |
+| **Telegram.** "edit and post", "fix and publish", "correct it and post" mean publish. | Detect Stage |
+| **Auto-publish verified drafts at 6 h.** With no answer, a draft that passed the fact check is published and Telegram says so. Unverified drafts are still dropped. Turn it off with Config `schedule.autoPublishVerifiedOnTimeout: false`. The approval and reminder messages state which will happen. | Approval Router, Sched Store Media, Send Approval Request/Reminder, Prepare Post, Format Publish Result, Build Run Log (`approvalAction: auto-publish`) |
+| **Source relevance.** Every candidate, primary domains included, must share at least 2 key words with the topic and ≥ 25% overlap. Homepages (`/`, `/en/`, `/en-gb/`) and jobs./careers./shop./store. hosts are skipped. | Pick Source URLs |
+| **Fresher news.** The Google News feed query adds `when:7d` (Config `research.newsWindowDays`). The brief keeps items ≤ 10 days old, widening to 21 days before using everything. | Build News Query, Parse RSS and Build Brief |
+| **Research failure is not an error.** If the agent returns no topics, the run uses the headlines fetched in the last 7 days as topics (sourcing still verifies them). If there are none, it sends the normal skip notice. The agent is told to build topics from the provided headlines when a search fails, and its search budget is now 2–3 calls (max 4) to avoid Google's 429. | Auto-Select Top Topic, Format Scheduled Skip, Research Agent |
+| **Repeat check.** A topic with a new development (collapse, ruling, resigns, dies, verdict, vote, deal, …) absent from the earlier post's title is not a repeat. | Auto-Select Top Topic |
+| **Style.** British English. No closing commentary ("highlights", "underscores", "leaves questions about"). | writer prompts |
+
+Tests: 42 in `scripts/tests/promomag-v23-nodes.test.js`, including execution 1593's real flagged sentence and the source titles from runs 1562–1580.
+
+**Staging (12 Dec, execution 1600, test topic: the Trump AI memo).**
+- **Sourcing:** 2 sources, 4 grounded facts.
+- **Fact check pass 1:** found 1 unsupported line. The revision then added an "underscores the administration's commitment" sentence, which pass 2 flagged.
+- **Finalise Draft:** removed that sentence and verified the draft ("✅ Fact check passed after automatic correction… removed …"). The approval message said a verified draft would auto-publish at 6 hours.
+- **Reject:** dropped the draft and deleted image 2486. It was logged as `rejected`, about 11.5k tokens.
+
+**Deployed 12 Dec 2026:** n8n version `dd7db003` from commit `60ffcfc`. Roll back by restoring `794fb777`.
+
 ## What this does not cover
 - **Social pack:** it still writes from the stored article without a fact check. It reuses only the article's own facts, but it isn't gated.
 - **Scheduled fallback after the fact check:** TOPIC 2 and 3 are tried when a topic fails the *dossier* stage (no sources, too few confirmed facts, stale). A topic that passes the dossier but then fails the fact check still goes to approval as draft-only rather than looping, to keep a run's token use bounded.
