@@ -113,6 +113,23 @@ Tests: 42 in `scripts/tests/promomag-v23-nodes.test.js`, including execution 159
 
 **Deployed 12 Dec 2026:** n8n version `dd7db003` from commit `60ffcfc`. Roll back by restoring `794fb777`.
 
+## Image command targeting and Telegram retries (14 Dec 2026)
+
+**Image command.** `image <term>` always changed the newest post in WordPress. On 14 Dec, both "image president trump" (07:46) and "image change to cyber" (14:10) targeted post 2488 (Gotye/Doechii). The Russia article being written in Telegram wasn't posted until 14:11 (post 2491). The search also used "change to cyber" literally. Now:
+- **No target named:** the command goes to the article you're working on (written in the session and not yet posted, or posted within the last 2 hours) through v23's own image step (Image For Session Article?). The new image is stored on that article. If the article is already in WordPress, Set Posted Featured Image puts it on that post too. Format Publish Result records `postedId`/`postedAt` on the session article.
+- **`image <term> for <title words>` or `for <post ID>`:** goes to the Image Swap sub-workflow, which now reads that post (or the 20 most recent posts) and picks the newest one whose title contains every hint word. An unmatched hint is reported, not guessed.
+- **Command words** (change, use, swap, to, the, image…) are stripped from the search term in both places.
+
+**Telegram retries.** The 14 Dec 07:00 run (1606) produced a verified article, then failed when one `sendMessage` hit `ECONNRESET`. Telegram nodes had no retry, so the article was lost and media 2489 was left unused. Every Telegram node in v23 (22) and Image Swap (5) now retries 3 times, 5 s apart.
+
+Tests: `scripts/tests/promomag-v23-nodes.test.js` covers both workflows (56 pass), including the exact 14 Dec messages.
+
+**Staging and deploy (14 Dec).** A staging copy of v23 ran the test topic end to end (execution 1621): the fact check passed 8/8 and the approval message went out through the retry-enabled Telegram nodes. It was then rejected (1622), and its image (media 2492) was deleted. Both workflows were deployed from commit `a19b642`:
+- **v23:** live version `6f833e21`. It matches the repo node for node, apart from the inline Pixabay key in Fetch Pixabay API. Roll back with `dd7db003`.
+- **Image Swap:** live version `ec00d880`. Roll back with `6445f06a`.
+
+The deploy saves Image Swap as a draft, so it had to be published separately. The staging copy and the temporary helper workflows are archived. Neither the image path nor a retried Telegram send has run in production yet.
+
 ## What this does not cover
 - **Social pack:** it still writes from the stored article without a fact check. It reuses only the article's own facts, but it isn't gated.
 - **Scheduled fallback after the fact check:** TOPIC 2 and 3 are tried when a topic fails the *dossier* stage (no sources, too few confirmed facts, stale). A topic that passes the dossier but then fails the fact check still goes to approval as draft-only rather than looping, to keep a run's token use bounded.
