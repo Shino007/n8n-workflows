@@ -31,7 +31,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const j = $input.first().json || {};\nconst chatId = j.chatId;\n// The caller always passes chatId. Without it there is nobody to show the preview to, so fail\n// loudly (the error workflow alerts) rather than guess a chat.\nif (!chatId) throw new Error('Image Swap called without chatId');\n\nconst raw = String(j.query || '').trim();\nconst cleaned = raw.replace(/[^a-zA-Z0-9 ]/g, ' ').replace(/\\s+/g, ' ').trim();\n\n// Pixabay ANDs its search terms, so a long phrase returns nothing and the run dead-ends\n// on an empty hits array. Three words is the ceiling that reliably returns results.\nconst words = cleaned.split(' ').filter(w => w.length > 1).slice(0, 3);\nconst query = words.join(' ');\n\nif (!query) {\n  return [{ json: { chatId, query: '', valid: false, reason: 'No search term given. Send: image <search term>' } }];\n}\n\nreturn [{ json: { chatId, query, valid: true, reason: '' } }];"
+        "jsCode": "const j = $input.first().json || {};\nconst chatId = j.chatId;\n// The caller always passes chatId. Without it there is nobody to show the preview to, so fail\n// loudly (the error workflow alerts) rather than guess a chat.\nif (!chatId) throw new Error('Image Swap called without chatId');\n\nconst raw = String(j.query || '').trim();\n// Command words are not search terms (\"change to cyber\" -> \"cyber\"). The caller usually strips them\n// already; this keeps direct calls safe too.\nconst FILLER = new Set(['please','can','could','you','change','swap','replace','switch','update','set','make','use','put','add',\n  'try','find','get','give','it','its','to','with','as','into','a','an','the','some','image','picture','photo','pic','showing',\n  'instead','new','different','another','one','me','us','featured']);\nconst cleaned = raw.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/).filter(x => x && !FILLER.has(x)).join(' ');\nconst postId = Number(j.imagePostId || j.postId) || 0;\nconst titleHint = String(j.imageTitleHint || j.titleHint || '').trim();\n\n// Pixabay ANDs its search terms, so a long phrase returns nothing and the run dead-ends\n// on an empty hits array. Three words is the ceiling that reliably returns results.\nconst words = cleaned.split(' ').filter(w => w.length > 1).slice(0, 3);\nconst query = words.join(' ');\n\nif (!query) {\n  return [{ json: { chatId, query: '', postId, titleHint, valid: false, reason: 'No search term given. Send: image <search term>' } }];\n}\n\nreturn [{ json: { chatId, query, postId, titleHint, valid: true, reason: '' } }];"
       }
     },
     {
@@ -45,10 +45,15 @@
       ],
       "parameters": {
         "method": "GET",
-        "url": "https://promomag.co.uk/wp-json/wp/v2/posts?per_page=1&orderby=date&order=desc&status=publish,draft&_fields=id,title,link,featured_media,status",
+        "url": "={{ $json.postId ? 'https://promomag.co.uk/wp-json/wp/v2/posts/' + $json.postId + '?_fields=id,title,link,featured_media,status' : 'https://promomag.co.uk/wp-json/wp/v2/posts?per_page=20&orderby=date&order=desc&status=publish,draft&_fields=id,title,link,featured_media,status' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpBasicAuth",
         "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
           "timeout": 15000
         }
       },
@@ -91,7 +96,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const sd = $getWorkflowStaticData('global');\nconst req = $('Normalise Request').first().json;\nconst chatId = req.chatId;\n\nif (!req.valid) {\n  return [{ json: { chatId, ok: false, reason: req.reason } }];\n}\n\nlet post = {};\ntry { post = $('Fetch Latest Post').first().json || {}; } catch (e) { post = {}; }\nconst postId = post.id || 0;\nconst postTitle = (post.title && post.title.rendered) ? post.title.rendered : '';\nconst postStatus = post.status || '';\n\nif (!postId) {\n  return [{ json: { chatId, ok: false, reason: 'Could not read the most recent post from WordPress.' } }];\n}\n\nconst hits = ($input.first().json && $input.first().json.hits) ? $input.first().json.hits : [];\nconst hit = hits.find(h => h.largeImageURL || h.webformatURL);\n\nif (!hit) {\n  return [{ json: { chatId, ok: false, reason: 'No Pixabay results for \\\"' + req.query + '\\\". Try a broader term.' } }];\n}\n\n// The resume URL carries no authentication of its own, so anyone holding the link could\n// change the image. Mint a single-use token and require it on resume, the same way the\n// scheduled approval path does.\nconst confirmToken = Array.from({length:4},()=>Math.random().toString(36).slice(2,10)).join('');\nsd['imageSwapToken_' + chatId] = confirmToken;\n\nreturn [{ json: {\n  chatId,\n  ok: true,\n  query: req.query,\n  postId,\n  postTitle,\n  postStatus,\n  previousMediaId: post.featured_media || 0,\n  imageUrl: hit.largeImageURL || hit.webformatURL,\n  confirmToken\n} }];"
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nconst req = $('Normalise Request').first().json;\nconst chatId = req.chatId;\n\nif (!req.valid) {\n  return [{ json: { chatId, ok: false, reason: req.reason } }];\n}\n\n// One named post, or the 20 most recent (newest first). A title hint picks the newest post whose\n// title contains every hint word.\nlet list = [];\ntry {\n  const r = $('Fetch Latest Post').first().json || {};\n  const body = r.body !== undefined ? r.body : r;\n  list = Array.isArray(body) ? body : (body && body.id ? [body] : []);\n} catch (e) { list = []; }\nconst decode = (s) => String(s || '').replace(/<[^>]+>/g, '').replace(/&#8217;|&#8216;|&#039;|&#39;/g, \"'\")\n  .replace(/&#8220;|&#8221;|&quot;/g, '\"').replace(/&#8211;|&#8212;/g, '-').replace(/&amp;/g, '&');\nlet post = list[0] || {};\nif (req.titleHint) {\n  const hint = req.titleHint.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/).filter(x => x.length > 1);\n  post = list.find(p => { const t = decode(p.title && p.title.rendered).toLowerCase(); return hint.every(h => t.includes(h)); }) || {};\n  if (!post.id) return [{ json: { chatId, ok: false, reason: 'No recent post has \"' + req.titleHint + '\" in its title. Try other words from the title, or the post ID.' } }];\n}\nconst postId = post.id || 0;\nconst postTitle = decode(post.title && post.title.rendered);\nconst postStatus = post.status || '';\n\nif (!postId) {\n  return [{ json: { chatId, ok: false, reason: req.postId ? 'Could not read post ' + req.postId + ' from WordPress.' : 'Could not read the most recent post from WordPress.' } }];\n}\n\nconst hits = ($input.first().json && $input.first().json.hits) ? $input.first().json.hits : [];\nconst hit = hits.find(h => h.largeImageURL || h.webformatURL);\n\nif (!hit) {\n  return [{ json: { chatId, ok: false, reason: 'No Pixabay results for \\\"' + req.query + '\\\". Try a broader term.' } }];\n}\n\n// The resume URL carries no authentication of its own, so anyone holding the link could\n// change the image. Mint a single-use token and require it on resume, the same way the\n// scheduled approval path does.\nconst confirmToken = Array.from({length:4},()=>Math.random().toString(36).slice(2,10)).join('');\nsd['imageSwapToken_' + chatId] = confirmToken;\n\nreturn [{ json: {\n  chatId,\n  ok: true,\n  query: req.query,\n  postId,\n  postTitle,\n  postStatus,\n  previousMediaId: post.featured_media || 0,\n  imageUrl: hit.largeImageURL || hit.webformatURL,\n  confirmToken\n} }];"
       }
     },
     {
@@ -175,7 +180,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "f9976162-87b1-412e-8647-2b53db15f20a",
@@ -375,7 +383,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "54eeac85-da9a-4d8d-a96b-129d2f27dc2c",
@@ -400,7 +411,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "c14f9e95-a0b7-456d-83d5-678252a143f6",
@@ -425,7 +439,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "4d91ddf7-eba3-48d1-a524-33c4333d1a87",
@@ -450,7 +467,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     }
   ],
   "connections": {

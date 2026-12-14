@@ -7,6 +7,7 @@ const path = require('path');
 const assert = require('assert');
 
 const WF = path.join(__dirname, '../../workflows/promomag/promomag-generate-article-telegram-schedule-v23.json');
+const SWAP_WF = path.join(__dirname, '../../workflows/promomag/promomag-featured-image-swap.json');
 const wf = JSON.parse(fs.readFileSync(WF, 'utf8'));
 const node = (n) => { const x = wf.nodes.find(v => v.name === n); if (!x) throw new Error('no node ' + n); return x; };
 const codeOf = (n) => node(n).parameters.jsCode;
@@ -387,6 +388,101 @@ test('prompts: relative dates, British English, no closing commentary, fact-chec
   }
   for (const n of ['Extract Draft', 'Extract Revised Draft']) assert.ok(/correctly converts a weekday/.test(codeOf(n)), n);
   assert.ok(/do not apologise and do not stop/.test(node('Research Agent').parameters.options.systemMessage));
+});
+
+// ------------------------------------------------------------------ Image command targeting (14 Dec: "image change to cyber" went to post 2488)
+const imgStage = (text, session, article) => run('Detect Stage', { input: [{ message: { text, chat: { id: 77 } } }], runData: { Config: [[{ cfg: CFG }]] },
+  staticData: { session_77: session, ...(article ? { article_77: article } : {}) } })[0].json;
+const russia = { title: 'UK Accuses Russia of Cyberattack on Energy Sector, Sanctions FSB Center 16', wpMediaId: 2490 };
+test('"image change to cyber" on an unposted article targets that article and searches "cyber"', () => {
+  const d = imgStage('image change to cyber', { stage: 'ARTICLE_READY' }, russia);
+  assert.strictEqual(d.isImage, true); assert.strictEqual(d.imageQuery, 'cyber'); assert.strictEqual(d.imageForSession, true);
+  assert.ok(/article you are working on/.test(d.statusMsg));
+});
+test('just after posting (under 2 hours) the image still goes to that article', () => {
+  const d = imgStage('image power station', { stage: 'ARTICLE_READY' }, { ...russia, postedId: 2491, postedAt: Date.now() - 60000 });
+  assert.strictEqual(d.imageForSession, true); assert.strictEqual(d.imageQuery, 'power station');
+});
+test('an old posted session or no session goes to the image-swap sub-workflow', () => {
+  assert.strictEqual(imgStage('image cyber', { stage: 'ARTICLE_READY' }, { ...russia, postedId: 2491, postedAt: Date.now() - 5 * 3600000 }).imageForSession, false);
+  assert.strictEqual(imgStage('image president trump', { stage: 'IDLE' }, null).imageForSession, false);
+});
+test('"for <title words>" and "for <post ID>" pick a post explicitly', () => {
+  const a = imgStage('image cyber attack for russia', { stage: 'ARTICLE_READY' }, russia);
+  assert.strictEqual(a.imageForSession, false); assert.strictEqual(a.imageTitleHint, 'russia'); assert.strictEqual(a.imageQuery, 'cyber attack');
+  const b = imgStage('image president trump for 2483', { stage: 'IDLE' }, null);
+  assert.strictEqual(b.imagePostId, 2483); assert.strictEqual(b.imageQuery, 'president trump');
+});
+test('an image command with only filler words asks for a search term', () => {
+  assert.strictEqual(imgStage('image change it', { stage: 'ARTICLE_READY' }, russia).isImage, false);
+});
+test('the session image step searches the requested term and flags the posted article for update', () => {
+  const q = run('Build Pixabay Query', { runData: { 'Detect Stage': [[{ imageForSession: true, imageQuery: 'cyber security grid' }]],
+    'Telegram Trigger': [[{ message: { chat: { id: 77 } } }]] }, staticData: { article_77: { ...russia, imageDescription: 'An office building' } } })[0].json;
+  assert.strictEqual(q.query, 'cyber security grid'); assert.strictEqual(q.requested, true);
+  const sd = { article_77: { ...russia, postedId: 2491 } };
+  const m = run('Store WP Media ID', { input: [{ body: { id: 2500, source_url: 'https://promomag.co.uk/x.jpg' } }],
+    runData: { 'Build Pixabay Query': [[{ ...q, chatId: 77, isScheduled: false }]] }, staticData: sd })[0].json;
+  assert.strictEqual(m.postedId, 2491); assert.strictEqual(sd.article_77.wpMediaId, 2500);
+});
+test('the normal writing flow still uses the scene description', () => {
+  const q = run('Build Pixabay Query', { runData: { 'Detect Stage': [[{ imageForSession: false }]], 'Telegram Trigger': [[{ message: { chat: { id: 77 } } }]] },
+    staticData: { article_77: { ...russia, imageDescription: 'Electricity pylons at dusk over a substation' } } })[0].json;
+  assert.strictEqual(q.query, 'electricity pylons dusk'); assert.strictEqual(q.requested, false);
+});
+test('publishing from Telegram records the post on the session article', () => {
+  const sd = { article_77: { ...russia } };
+  run('Format Publish Result', { input: [{ body: { id: 2491, status: 'publish', link: 'L' } }],
+    runData: { 'Decide Post Action': [[{ chatId: 77, source: 'interactive', title: 'T', action: 'create' }]] }, staticData: sd });
+  assert.strictEqual(sd.article_77.postedId, 2491); assert.ok(sd.article_77.postedAt > 0);
+});
+test('wiring: image intent splits between session article and image swap', () => {
+  const targets = (src, i = 0) => ((wf.connections[src] || {}).main || [])[i].map(e => e.node);
+  assert.deepStrictEqual(targets('Is Image Intent?'), ['Image For Session Article?']);
+  assert.deepStrictEqual(targets('Image For Session Article?', 0), ['Build Pixabay Query']);
+  assert.deepStrictEqual(targets('Image For Session Article?', 1), ['Call Image Swap']);
+  assert.deepStrictEqual(targets('Is Scheduled Image?', 1), ['Already Posted?']);
+  assert.deepStrictEqual(targets('Set Posted Featured Image'), ['Send Image Preview']);
+});
+test('every Telegram node retries (07:00 run 1606 failed on one ECONNRESET)', () => {
+  for (const f of [WF, SWAP_WF]) {
+    const bad = JSON.parse(fs.readFileSync(f, 'utf8')).nodes.filter(n => n.type === 'n8n-nodes-base.telegram' && !(n.retryOnFail && n.maxTries >= 3)).map(n => n.name);
+    assert.deepStrictEqual(bad, [], f);
+  }
+});
+
+// ------------------------------------------------------------------ Image Swap sub-workflow
+const swap = JSON.parse(fs.readFileSync(SWAP_WF, 'utf8'));
+const runSwap = (name, { input = [], runData = {}, staticData = {} } = {}) => {
+  const code = swap.nodes.find(n => n.name === name).parameters.jsCode;
+  const $ = (n) => ({ first: () => ({ json: (runData[n] || [[{}]])[0][0] }) });
+  const items = input.map(j => ({ json: j }));
+  return new Function('$', '$input', '$getWorkflowStaticData', 'URL', code)($, { all: () => items, first: () => items[0] }, () => staticData, undefined);
+};
+const recent = { body: [
+  { id: 2491, status: 'publish', title: { rendered: 'UK Accuses Russia of Cyberattack on Energy Sector, Sanctions FSB Center 16' }, featured_media: 2490 },
+  { id: 2488, status: 'publish', title: { rendered: 'Gotye Sues Doechii for $10 Million Over Sample Dispute' }, featured_media: 2487 },
+  { id: 2483, status: 'publish', title: { rendered: 'Trump Signs Memo to Enhance Cybersecurity with AI' }, featured_media: 2482 }] };
+const hits = { hits: [{ largeImageURL: 'https://pixabay.com/x.jpg' }] };
+test('image swap: filler words stripped and targets passed through', () => {
+  const r = runSwap('Normalise Request', { input: [{ chatId: 1, query: 'change to cyber', imageTitleHint: 'trump' }] })[0].json;
+  assert.strictEqual(r.query, 'cyber'); assert.strictEqual(r.titleHint, 'trump'); assert.strictEqual(r.valid, true);
+});
+test('image swap: title hint picks the matching post, not the newest', () => {
+  const c = runSwap('Prepare Candidate', { input: [hits], runData: { 'Normalise Request': [[{ chatId: 1, query: 'trump', valid: true, titleHint: 'trump memo' }]], 'Fetch Latest Post': [[recent]] } })[0].json;
+  assert.strictEqual(c.ok, true); assert.strictEqual(c.postId, 2483); assert.ok(/Trump Signs Memo/.test(c.postTitle));
+});
+test('image swap: no hint takes the newest; an unmatched hint says so', () => {
+  const c = runSwap('Prepare Candidate', { input: [hits], runData: { 'Normalise Request': [[{ chatId: 1, query: 'x', valid: true, titleHint: '' }]], 'Fetch Latest Post': [[recent]] } })[0].json;
+  assert.strictEqual(c.postId, 2491);
+  const d = runSwap('Prepare Candidate', { input: [hits], runData: { 'Normalise Request': [[{ chatId: 1, query: 'x', valid: true, titleHint: 'banana' }]], 'Fetch Latest Post': [[recent]] } })[0].json;
+  assert.strictEqual(d.ok, false); assert.ok(/No recent post has "banana"/.test(d.reason));
+});
+test('image swap: a post ID fetches that post', () => {
+  assert.ok(/posts\/' \+ \$json\.postId/.test(swap.nodes.find(n => n.name === 'Fetch Latest Post').parameters.url));
+  const c = runSwap('Prepare Candidate', { input: [hits], runData: { 'Normalise Request': [[{ chatId: 1, query: 'x', valid: true, postId: 2483, titleHint: '' }]],
+    'Fetch Latest Post': [[{ body: recent.body[2] }]] } })[0].json;
+  assert.strictEqual(c.postId, 2483);
 });
 
 // ------------------------------------------------------------------ Wiring

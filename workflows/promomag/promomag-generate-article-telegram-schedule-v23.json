@@ -138,7 +138,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Explicit conversation state machine. The stage is authoritative and the message is\n// interpreted in light of it, rather than the stage being guessed from keywords alone.\n// Stages: IDLE -> AWAITING_TOPIC -> AWAITING_DIRECTION -> ARTICLE_READY\nconst raw = $input.item.json.message?.text || '';\nconst text = raw.toLowerCase().trim();\nconst chatId = $input.item.json.message.chat.id;\nconst sd = $getWorkflowStaticData('global');\nconst key = 'session_' + chatId;\nconst s = sd[key] || { stage: 'IDLE' };\nif (!s.stage) s.stage = 'IDLE';\n\n// Category keywords come from the Config node so the map lives in one place.\nconst cfg = $('Config').first().json.cfg;\nconst CATS = {};\nfor (const [slug, c] of Object.entries(cfg.categories)) {\n  for (const kw of c.keywords) CATS[kw] = { label: c.label, slug, wpId: c.wpId, query: c.query };\n}\nconst catPattern = new RegExp(Object.keys(CATS).join('|'));\n\nconst isReset     = text === '/start' || text === '/reset' ||\n  /\\b(new article|new post|start over|start again|fresh start|another article|write another)\\b/.test(text);\nconst isStatusReq = text === '/status';\n\n// Anchored at the start of the message so it cannot collide with ordinary prose. It must be\n// tested before wantsWp, because that regex matches \\bpost\\b and \\bwp\\b - so a request like\n// \"image london skyline on the post\" would otherwise route to WordPress.\nconst imageMatch = raw.trim().match(/^\\/?image\\b[:\\s]*(.*)$/i);\nconst wantsImage  = !!imageMatch;\nconst imageQuery  = imageMatch ? imageMatch[1].trim() : '';\n\nconst wantsWp     = /\\b(post|publish|wordpress|wp|send to wp|go live)\\b/.test(text);\nconst wantsSocial = /\\b(social|twitter|linkedin|facebook|instagram|hashtag|thumbnail)\\b/.test(text);\n\nlet intent = 'unknown';\nlet statusMsg = '';\nlet newsQuery = '';\nlet isPublish = false;\n\nif (isStatusReq) {\n  intent = 'status';\n} else if (isReset) {\n  intent = 'reset';\n  statusMsg = '\\ud83d\\udd04 Resetting your PromoMag session...';\n} else if (wantsImage) {\n  // Deliberately stage-independent: the target is whatever was published most recently,\n  // which may be a scheduled post from a session that no longer exists.\n  intent = imageQuery ? 'image' : 'unknown';\n  statusMsg = '\\ud83d\\uddbc\\ufe0f Searching for *' + imageQuery + '* and checking the latest post...';\n} else if (wantsWp && s.stage === 'ARTICLE_READY') {\n  intent = 'wordpress';\n  // \"edit and post\", \"fix and publish\", \"correct it and post\" all mean publish: corrections are\n  // applied before the article reaches this point, so there is nothing left to edit by hand.\n  isPublish = /\\b(publish|go live|make it live|post live|put it live)\\b/.test(text) ||\n    (/\\b(edit|fix|correct|amend|tidy)\\b/.test(text) && /\\b(post|publish|live)\\b/.test(text));\n  statusMsg = isPublish\n    ? '\\ud83d\\ude80 *Publishing to PromoMag...*'\n    : '\\ud83d\\udce4 *Saving to PromoMag as a draft...*';\n} else if (wantsSocial && s.stage === 'ARTICLE_READY') {\n  intent = 'social';\n  statusMsg = '\\ud83d\\udcf1 *Building your social pack...*';\n} else if (wantsWp || wantsSocial) {\n  // Asked to post or socialise before an article exists - explain rather than misread it.\n  intent = 'unknown';\n} else if (s.stage === 'IDLE') {\n  const m = text.match(catPattern);\n  if (m) {\n    const c = CATS[m[0]];\n    s.category = c;\n    intent = 'category';\n    newsQuery = c.query;\n    statusMsg = '\\ud83d\\udd0d Researching trending *' + c.label + '* stories from Reuters, Bloomberg, BBC and more...\\n\\n_This takes 20\\u201330 seconds._';\n  }\n} else if (s.stage === 'AWAITING_TOPIC') {\n  intent = 'topic';\n  statusMsg = '\\ud83d\\udccb Got it \\u2014 reading the full source articles and extracting verified facts. _About a minute._';\n} else if (s.stage === 'AWAITING_DIRECTION') {\n  intent = 'direction';\n  statusMsg = '\\u270d\\ufe0f *Writing the full article now...*\\n\\n_30\\u201360 seconds._';\n}\n\nconst IMAGE_HELP = 'Send *image <search term>* at any time to replace the featured image on the most recent post.';\n\nconst STAGE_HELP = {\n  IDLE: 'Choose a category to begin:\\n\\nBusiness & Finance | Entertainment & Arts | Environment & Nature | Science & Technology | Politics & Global News\\n\\n' + IMAGE_HELP,\n  AWAITING_TOPIC: 'Reply with a topic number (1\\u20135) from the list above.',\n  AWAITING_DIRECTION: 'Reply with the stance for the article:\\n\\n1. Supportive \\u2014 argue in favour\\n2. Critical \\u2014 argue against\\n3. Neutral \\u2014 report it straight',\n  ARTICLE_READY: 'Reply *post to WordPress* for a draft, *publish to WordPress* to go live, or *social* for a social pack.\\n\\n' + IMAGE_HELP\n};\n\nconst guidanceMsg = '\\ud83e\\udd14 I did not follow that.\\n\\n' + (STAGE_HELP[s.stage] || STAGE_HELP.IDLE) +\n  '\\n\\nSend /status to see where we are, or /reset to start again.';\n\nconst statusReport = '\\ud83d\\udccd *Session status*\\n\\nStage: `' + s.stage + '`\\nCategory: ' +\n  (s.category ? s.category.label : '\\u2014') + '\\nTopic: ' + (s.topicTitle || '\\u2014') +\n  '\\nStance: ' + (s.direction || '\\u2014') +\n  '\\nArticle drafted: ' + (s.stage === 'ARTICLE_READY' ? 'yes' : 'no') + '\\n\\n' + STAGE_HELP[s.stage];\n\nsd[key] = s;\n\n// Legacy field names retained so the existing branch conditions keep working unchanged.\n// `query` duplicates imageQuery because the image sub-workflow reads j.query on a\n// passthrough trigger, which does no field mapping of its own.\nreturn [{ json: {\n  chatId,\n  originalText: raw,\n  intent,\n  stage: s.stage,\n  isStatusReq: intent === 'status',\n  isUnknown:   intent === 'unknown',\n  isReset:     intent === 'reset',\n  isWPIntent:  intent === 'wordpress',\n  isCategory:  intent === 'category',\n  isTopicPick: intent === 'topic',\n  isDirection: intent === 'direction',\n  isImage:     intent === 'image',\n  imageQuery,\n  query: imageQuery,\n  newsQuery,\n  isPublish,\n  statusMsg,\n  guidanceMsg,\n  statusReport,\n  category: s.category || null\n}}];"
+        "jsCode": "// Explicit conversation state machine. The stage is authoritative and the message is\n// interpreted in light of it, rather than the stage being guessed from keywords alone.\n// Stages: IDLE -> AWAITING_TOPIC -> AWAITING_DIRECTION -> ARTICLE_READY\nconst raw = $input.item.json.message?.text || '';\nconst text = raw.toLowerCase().trim();\nconst chatId = $input.item.json.message.chat.id;\nconst sd = $getWorkflowStaticData('global');\nconst key = 'session_' + chatId;\nconst s = sd[key] || { stage: 'IDLE' };\nif (!s.stage) s.stage = 'IDLE';\n\n// Category keywords come from the Config node so the map lives in one place.\nconst cfg = $('Config').first().json.cfg;\nconst CATS = {};\nfor (const [slug, c] of Object.entries(cfg.categories)) {\n  for (const kw of c.keywords) CATS[kw] = { label: c.label, slug, wpId: c.wpId, query: c.query };\n}\nconst catPattern = new RegExp(Object.keys(CATS).join('|'));\n\nconst isReset     = text === '/start' || text === '/reset' ||\n  /\\b(new article|new post|start over|start again|fresh start|another article|write another)\\b/.test(text);\nconst isStatusReq = text === '/status';\n\n// Anchored at the start of the message so it cannot collide with ordinary prose. It must be\n// tested before wantsWp, because that regex matches \\bpost\\b and \\bwp\\b - so a request like\n// \"image london skyline on the post\" would otherwise route to WordPress.\nconst imageMatch = raw.trim().match(/^\\/?image\\b[:\\s]*(.*)$/i);\nconst wantsImage  = !!imageMatch;\n// \"image change to cyber\" searched Pixabay for \"change to cyber\". Strip command words so only the\n// subject is searched, and read an optional target: \"image cyber for russia\" or \"image cyber for 2491\".\nconst IMAGE_FILLER = new Set(['please','can','could','you','change','swap','replace','switch','update','set','make','use',\n  'put','add','try','find','get','give','it','its','to','with','as','into','a','an','the','some','image','picture',\n  'photo','pic','pics','showing','instead','new','different','another','one','me','us','featured']);\nlet imageCommand = imageMatch ? imageMatch[1].trim() : '';\nlet imageTitleHint = '';\nconst forMatch = imageCommand.match(/^(.*?)\\s+\\bfor\\b\\s+(.+)$/i);\nif (forMatch) { imageCommand = forMatch[1]; imageTitleHint = forMatch[2].trim(); }\nconst imageQuery = imageCommand.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/)\n  .filter(x => x && !IMAGE_FILLER.has(x)).join(' ');\nconst imageHintPostId = /^\\d+$/.test(imageTitleHint) ? Number(imageTitleHint) : 0;\nif (imageHintPostId) imageTitleHint = '';\n// The article being worked on in this chat: written here and not yet posted, or posted in the last\n// two hours. Without a \"for ...\" target, the image goes to that article, not to whatever post is newest.\nconst sessionArticle = sd['article_' + chatId] || null;\nconst postedRecently = !!(sessionArticle && sessionArticle.postedAt && Date.now() - sessionArticle.postedAt < 2 * 3600 * 1000);\nconst imageForSession = !!sessionArticle && s.stage === 'ARTICLE_READY' && !imageTitleHint && !imageHintPostId &&\n  (!sessionArticle.postedId || postedRecently);\n\nconst wantsWp     = /\\b(post|publish|wordpress|wp|send to wp|go live)\\b/.test(text);\nconst wantsSocial = /\\b(social|twitter|linkedin|facebook|instagram|hashtag|thumbnail)\\b/.test(text);\n\nlet intent = 'unknown';\nlet statusMsg = '';\nlet newsQuery = '';\nlet isPublish = false;\n\nif (isStatusReq) {\n  intent = 'status';\n} else if (isReset) {\n  intent = 'reset';\n  statusMsg = '\\ud83d\\udd04 Resetting your PromoMag session...';\n} else if (wantsImage) {\n  // Deliberately stage-independent: the target is whatever was published most recently,\n  // which may be a scheduled post from a session that no longer exists.\n  intent = imageQuery ? 'image' : 'unknown';\n  const md = (x) => String(x || '').replace(/[_*\\[\\]`]/g, ' ');\n  statusMsg = imageForSession\n    ? '\\ud83d\\uddbc\\ufe0f Finding a *' + imageQuery + '* image for the article you are working on: ' + md(sessionArticle.title) + '...'\n    : '\\ud83d\\uddbc\\ufe0f Searching for *' + imageQuery + '*' + (imageHintPostId ? ' for post ' + imageHintPostId : imageTitleHint ? ' for the latest post matching \"' + md(imageTitleHint) + '\"' : ' for the most recent post') + '...';\n} else if (wantsWp && s.stage === 'ARTICLE_READY') {\n  intent = 'wordpress';\n  // \"edit and post\", \"fix and publish\", \"correct it and post\" all mean publish: corrections are\n  // applied before the article reaches this point, so there is nothing left to edit by hand.\n  isPublish = /\\b(publish|go live|make it live|post live|put it live)\\b/.test(text) ||\n    (/\\b(edit|fix|correct|amend|tidy)\\b/.test(text) && /\\b(post|publish|live)\\b/.test(text));\n  statusMsg = isPublish\n    ? '\\ud83d\\ude80 *Publishing to PromoMag...*'\n    : '\\ud83d\\udce4 *Saving to PromoMag as a draft...*';\n} else if (wantsSocial && s.stage === 'ARTICLE_READY') {\n  intent = 'social';\n  statusMsg = '\\ud83d\\udcf1 *Building your social pack...*';\n} else if (wantsWp || wantsSocial) {\n  // Asked to post or socialise before an article exists - explain rather than misread it.\n  intent = 'unknown';\n} else if (s.stage === 'IDLE') {\n  const m = text.match(catPattern);\n  if (m) {\n    const c = CATS[m[0]];\n    s.category = c;\n    intent = 'category';\n    newsQuery = c.query;\n    statusMsg = '\\ud83d\\udd0d Researching trending *' + c.label + '* stories from Reuters, Bloomberg, BBC and more...\\n\\n_This takes 20\\u201330 seconds._';\n  }\n} else if (s.stage === 'AWAITING_TOPIC') {\n  intent = 'topic';\n  statusMsg = '\\ud83d\\udccb Got it \\u2014 reading the full source articles and extracting verified facts. _About a minute._';\n} else if (s.stage === 'AWAITING_DIRECTION') {\n  intent = 'direction';\n  statusMsg = '\\u270d\\ufe0f *Writing the full article now...*\\n\\n_30\\u201360 seconds._';\n}\n\nconst IMAGE_HELP = 'Send *image <search term>* to change the featured image of the article you are working on (or the most recent post). Add *for <words from the title>* or *for <post ID>* to pick another post.';\n\nconst STAGE_HELP = {\n  IDLE: 'Choose a category to begin:\\n\\nBusiness & Finance | Entertainment & Arts | Environment & Nature | Science & Technology | Politics & Global News\\n\\n' + IMAGE_HELP,\n  AWAITING_TOPIC: 'Reply with a topic number (1\\u20135) from the list above.',\n  AWAITING_DIRECTION: 'Reply with the stance for the article:\\n\\n1. Supportive \\u2014 argue in favour\\n2. Critical \\u2014 argue against\\n3. Neutral \\u2014 report it straight',\n  ARTICLE_READY: 'Reply *post to WordPress* for a draft, *publish to WordPress* to go live, or *social* for a social pack.\\n\\n' + IMAGE_HELP\n};\n\nconst guidanceMsg = '\\ud83e\\udd14 I did not follow that.\\n\\n' + (STAGE_HELP[s.stage] || STAGE_HELP.IDLE) +\n  '\\n\\nSend /status to see where we are, or /reset to start again.';\n\nconst statusReport = '\\ud83d\\udccd *Session status*\\n\\nStage: `' + s.stage + '`\\nCategory: ' +\n  (s.category ? s.category.label : '\\u2014') + '\\nTopic: ' + (s.topicTitle || '\\u2014') +\n  '\\nStance: ' + (s.direction || '\\u2014') +\n  '\\nArticle drafted: ' + (s.stage === 'ARTICLE_READY' ? 'yes' : 'no') + '\\n\\n' + STAGE_HELP[s.stage];\n\nsd[key] = s;\n\n// Legacy field names retained so the existing branch conditions keep working unchanged.\n// `query` duplicates imageQuery because the image sub-workflow reads j.query on a\n// passthrough trigger, which does no field mapping of its own.\nreturn [{ json: {\n  chatId,\n  originalText: raw,\n  intent,\n  stage: s.stage,\n  isStatusReq: intent === 'status',\n  isUnknown:   intent === 'unknown',\n  isReset:     intent === 'reset',\n  isWPIntent:  intent === 'wordpress',\n  isCategory:  intent === 'category',\n  isTopicPick: intent === 'topic',\n  isDirection: intent === 'direction',\n  isImage:     intent === 'image',\n  imageQuery,\n  query: imageQuery,\n  imageForSession: intent === 'image' && imageForSession,\n  imagePostId: imageHintPostId,\n  imageTitleHint,\n  newsQuery,\n  isPublish,\n  statusMsg,\n  guidanceMsg,\n  statusReport,\n  category: s.category || null\n}}];"
       },
       "id": "d0cbea4b-d602-4a6c-af97-30facad27430",
       "name": "Detect Stage",
@@ -202,7 +202,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "b067061d-cc85-48ae-a6ab-0cbcdfac68bd",
@@ -257,7 +260,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -313,7 +319,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "3d4c4327-45df-4720-ae83-f6e97195507b",
@@ -422,7 +431,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -475,7 +487,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -500,7 +515,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -586,7 +604,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "6f7b5bc9-d9e6-476b-ae08-8dc43100ecc5",
@@ -611,7 +632,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "33b618f6-3145-4771-bbcc-360dd2abc089",
@@ -712,7 +736,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -767,7 +794,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -792,7 +822,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "1fe499d0-ba7d-47b5-af42-b565cc117f20",
@@ -817,7 +850,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "id": "0d38ba03-fa47-46b5-add3-a46623247d3b",
@@ -1124,7 +1160,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -1425,7 +1464,10 @@
         200
       ],
       "id": "800f9a3a-1cd8-41cd-8eac-7c9d1d0c9f45",
-      "webhookId": "436d4317-97c3-4519-ad47-fba7a1298f87"
+      "webhookId": "436d4317-97c3-4519-ad47-fba7a1298f87",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -1498,7 +1540,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -1549,11 +1594,14 @@
         200
       ],
       "id": "d5fe5d26-8797-4f8d-8a46-9b1fe377dcd9",
-      "webhookId": "c11e723b-3eee-48ed-8cd4-b12e584d1f72"
+      "webhookId": "c11e723b-3eee-48ed-8cd4-b12e584d1f72",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
-        "jsCode": "const sd = $getWorkflowStaticData('global');\nconst chatId = (()=>{try{return $('Telegram Trigger').first().json.message.chat.id}catch(e){}try{return $('Scheduled Config').first().json.chatId}catch(e){}return $getWorkflowStaticData('global')['currentChatId']})();\nconst isScheduled = (()=>{try{return $('Scheduled Config').isExecuted===true}catch(e){return false}})();\n\n// Same image logic for both paths; only where the article comes from differs.\nconst article = isScheduled ? $('Parse Scheduled Blocks').first().json : (sd['article_' + chatId] || {});\nconst title = article.title || '';\nconst imageDescription = article.imageDescription || '';\n\n// Build the stock-photo query from the Image scene description, not the headline.\n// A title like 'Momentum Builds to Curb AI Development' yielded 'momentum builds curb\n// development' and returned construction-site photos for an article about AI safety.\nconst stopWords = new Set(['the','a','an','of','in','on','at','to','for','with','and','or','but',\n  'is','are','was','were','be','been','being','has','have','had','do','does','did',\n  'will','would','could','should','may','might','shall','its','it','this','that',\n  'how','why','what','when','where','who','which','by','from','as','into','through',\n  'below','above','over','under','their','there','while','also','very']);\n\n// Vague qualifiers make Pixabay queries narrower without making them more relevant.\nconst qualifiers = new Set(['futuristic','towering','vivid','cinematic','detailed','beautiful',\n  'stunning','dramatic','modern','large','small','tall','bright','dark','overcast','distant',\n  'casting','displaying','showing','featuring','surrounded','filled','set','wide','close']);\n\nconst pickWords = (text, limit) => text.toLowerCase()\n  .replace(/[^a-z0-9 ]/g, ' ')\n  .split(/\\s+/)\n  .filter(w => w.length > 3 && !stopWords.has(w) && !qualifiers.has(w))\n  .slice(0, limit)\n  .join(' ');\n\n// Three terms is the sweet spot: Pixabay ANDs them, so more terms means fewer hits\n// and a needless fall through to DALL-E.\nlet query = pickWords(imageDescription, 3);\nif (!query) query = pickWords(title, 3);\nif (!query) query = 'editorial news';\n\n// Descriptive filename and alt text instead of promomag-featured-<timestamp>.jpg - both feed image SEO.\nconst fileSlug = (article.slug || title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'promomag-featured';\n\nreturn [{ json: { chatId, isScheduled, query, title, imageDescription, fileSlug, altText: title } }];\n"
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nconst chatId = (()=>{try{return $('Telegram Trigger').first().json.message.chat.id}catch(e){}try{return $('Scheduled Config').first().json.chatId}catch(e){}return $getWorkflowStaticData('global')['currentChatId']})();\nconst isScheduled = (()=>{try{return $('Scheduled Config').isExecuted===true}catch(e){return false}})();\n\n// Same image logic for both paths; only where the article comes from differs.\nconst article = isScheduled ? $('Parse Scheduled Blocks').first().json : (sd['article_' + chatId] || {});\nconst title = article.title || '';\nconst imageDescription = article.imageDescription || '';\n\n// Build the stock-photo query from the Image scene description, not the headline.\n// A title like 'Momentum Builds to Curb AI Development' yielded 'momentum builds curb\n// development' and returned construction-site photos for an article about AI safety.\nconst stopWords = new Set(['the','a','an','of','in','on','at','to','for','with','and','or','but',\n  'is','are','was','were','be','been','being','has','have','had','do','does','did',\n  'will','would','could','should','may','might','shall','its','it','this','that',\n  'how','why','what','when','where','who','which','by','from','as','into','through',\n  'below','above','over','under','their','there','while','also','very']);\n\n// Vague qualifiers make Pixabay queries narrower without making them more relevant.\nconst qualifiers = new Set(['futuristic','towering','vivid','cinematic','detailed','beautiful',\n  'stunning','dramatic','modern','large','small','tall','bright','dark','overcast','distant',\n  'casting','displaying','showing','featuring','surrounded','filled','set','wide','close']);\n\nconst pickWords = (text, limit) => text.toLowerCase()\n  .replace(/[^a-z0-9 ]/g, ' ')\n  .split(/\\s+/)\n  .filter(w => w.length > 3 && !stopWords.has(w) && !qualifiers.has(w))\n  .slice(0, limit)\n  .join(' ');\n\n// Three terms is the sweet spot: Pixabay ANDs them, so more terms means fewer hits\n// and a needless fall through to DALL-E.\n// An \"image <term>\" command for the article in progress overrides the scene description.\nlet override = '';\ntry { const d = $('Detect Stage').first().json; if (d.imageForSession && d.imageQuery) override = d.imageQuery.split(' ').slice(0, 3).join(' '); } catch (e) {}\nlet query = override || pickWords(imageDescription, 3);\nif (!query) query = pickWords(title, 3);\nif (!query) query = 'editorial news';\n\n// Descriptive filename and alt text instead of promomag-featured-<timestamp>.jpg - both feed image SEO.\nconst fileSlug = (article.slug || title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'promomag-featured';\n\nreturn [{ json: { chatId, isScheduled, query, title, imageDescription, fileSlug, altText: title, requested: !!override } }];\n"
       },
       "name": "Build Pixabay Query",
       "type": "n8n-nodes-base.code",
@@ -1702,7 +1750,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const q = $('Build Pixabay Query').first().json;\nconst body = $input.item.json.body || $input.item.json;\nconst wpMediaId = body.id || 0;\nconst wpMediaUrl = body.source_url || (body.guid && (body.guid.rendered || body.guid.raw)) || null;\n\n// The interactive draft lives in static data until the user posts it; record the image against it.\nif (!q.isScheduled && wpMediaId) {\n  const sd = $getWorkflowStaticData('global');\n  const article = sd['article_' + q.chatId];\n  if (article) { article.wpMediaId = wpMediaId; article.wpMediaUrl = wpMediaUrl; }\n}\n\nreturn [{ json: { chatId: q.chatId, isScheduled: q.isScheduled, wpMediaId, wpMediaUrl } }];\n"
+        "jsCode": "const q = $('Build Pixabay Query').first().json;\nconst body = $input.item.json.body || $input.item.json;\nconst wpMediaId = body.id || 0;\nconst wpMediaUrl = body.source_url || (body.guid && (body.guid.rendered || body.guid.raw)) || null;\nlet postedId = 0;\n\n// The interactive draft lives in static data until the user posts it; record the image against it.\nif (!q.isScheduled && wpMediaId) {\n  const sd = $getWorkflowStaticData('global');\n  const article = sd['article_' + q.chatId];\n  if (article) {\n    article.wpMediaId = wpMediaId; article.wpMediaUrl = wpMediaUrl;\n    // Already posted from this session: the new image goes on that post too (Set Posted Featured Image).\n    if (q.requested && article.postedId) postedId = article.postedId;\n  }\n}\n\nreturn [{ json: { chatId: q.chatId, isScheduled: q.isScheduled, wpMediaId, wpMediaUrl, postedId, title: q.title, requested: !!q.requested } }];\n"
       },
       "name": "Store WP Media ID",
       "type": "n8n-nodes-base.code",
@@ -1750,14 +1798,14 @@
     {
       "parameters": {
         "operation": "sendPhoto",
-        "chatId": "={{ $json.chatId }}",
+        "chatId": "={{ $('Store WP Media ID').first().json.chatId }}",
         "additionalFields": {
-          "caption": "🖼️ *Featured image sourced and saved to PromoMag*\n\nThis image is stored and will be set as the featured image when you post.\n\nReply *post to WordPress* to publish, or *yes* for your social media pack.",
+          "caption": "={{ $('Store WP Media ID').first().json.requested ? '🖼️ *Featured image changed*' : '🖼️ *Featured image sourced and saved to PromoMag*' }}\n\nFor: {{ String($('Store WP Media ID').first().json.title || '').replace(/[_*\\[\\]`]/g, ' ') }}\n\n{{ $('Store WP Media ID').first().json.postedId ? ($('Set Posted Featured Image').isExecuted && !$('Set Posted Featured Image').first().json.error ? 'Also updated on the post in WordPress.' : 'Saved for the article, but the post in WordPress could not be updated - send the command again.') : 'It will be set as the featured image when you post.' }}\n\nSend *image <search term>* to try another, *post to WordPress* to save a draft, or *publish to WordPress* to go live.",
           "parse_mode": "Markdown",
           "appendAttribution": false
         },
         "binaryData": false,
-        "file": "={{ $json.wpMediaUrl }}"
+        "file": "={{ $('Store WP Media ID').first().json.wpMediaUrl }}"
       },
       "id": "aa8c3bc7-848d-4100-8d3f-54d622331957",
       "name": "Send Image Preview",
@@ -1774,7 +1822,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -1846,7 +1897,10 @@
           "id": "F7kV4EHRCT4GkYho",
           "name": "Telegram account"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -2004,7 +2058,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const p = $('Decide Post Action').first().json;\nconst mdSafe = (s) => String(s || '').replace(/[_*\\[\\]`]/g, ' ').replace(/\\s+/g, ' ').trim();\n\nif (p.action === 'abort') {\n  return [{ json: { chatId: p.chatId, text: '⚠️ *Not posted*\\n\\n' + mdSafe(p.title) + '\\n\\nReason: ' + mdSafe(p.abortReason) +\n    (p.existingLink ? '\\n\\n🔗 [Existing post](' + p.existingLink + ')' : '') } }];\n}\n\nconst j = $json || {};\nconst body = j.body || j;\nif (j.error || !body.id) {\n  const err = j.error ? (j.error.message || JSON.stringify(j.error)) : JSON.stringify(j);\n  const retryHint = p.source === 'scheduled'\n    ? 'The draft was not posted. Re-run the workflow or write it again from Telegram.'\n    : 'The article is still stored. Reply *post to WordPress* to retry.';\n  return [{ json: { chatId: p.chatId, text: '⚠️ *WordPress Post Failed*\\n\\n' + retryHint + '\\n\\nError: ' + mdSafe(err).slice(0, 200) } }];\n}\n\nconst postId = body.id;\nconst link = body.link || ('https://promomag.co.uk/?p=' + postId);\nconst edit = 'https://promomag.co.uk/wp-admin/post.php?post=' + postId + '&action=edit';\nconst verb = p.action === 'update' ? 'updated' : 'saved';\nlet text = body.status === 'publish'\n  ? '🚀 *Published on PromoMag*\\n\\n' + mdSafe(p.title) + '\\n\\n🔗 [View Article](' + link + ')\\n🔗 [Edit in WP Admin](' + edit + ')'\n  : '✅ *Draft ' + verb + ' on PromoMag*\\n\\n' + mdSafe(p.title) + '\\n\\n🔗 [Open in WP Admin](' + edit + ')\\n\\n_Review and publish when ready._';\nif (p.autoPublished && body.status === 'publish') text += '\\n\\n\\u23f1\\ufe0f Published automatically: no response within 6 hours and the fact check had passed.';\nif (p.forcedDraftReason) text += '\\n\\n⛔ *Kept as a draft, not published:* ' + mdSafe(p.forcedDraftReason);\nif (p.action === 'update') text += '\\n\\nUpdated the existing draft (ID ' + postId + ') instead of creating a duplicate.';\n\nreturn [{ json: { chatId: p.chatId, text, postId, link, status: body.status } }];\n"
+        "jsCode": "const p = $('Decide Post Action').first().json;\nconst mdSafe = (s) => String(s || '').replace(/[_*\\[\\]`]/g, ' ').replace(/\\s+/g, ' ').trim();\n\nif (p.action === 'abort') {\n  return [{ json: { chatId: p.chatId, text: '⚠️ *Not posted*\\n\\n' + mdSafe(p.title) + '\\n\\nReason: ' + mdSafe(p.abortReason) +\n    (p.existingLink ? '\\n\\n🔗 [Existing post](' + p.existingLink + ')' : '') } }];\n}\n\nconst j = $json || {};\nconst body = j.body || j;\nif (j.error || !body.id) {\n  const err = j.error ? (j.error.message || JSON.stringify(j.error)) : JSON.stringify(j);\n  const retryHint = p.source === 'scheduled'\n    ? 'The draft was not posted. Re-run the workflow or write it again from Telegram.'\n    : 'The article is still stored. Reply *post to WordPress* to retry.';\n  return [{ json: { chatId: p.chatId, text: '⚠️ *WordPress Post Failed*\\n\\n' + retryHint + '\\n\\nError: ' + mdSafe(err).slice(0, 200) } }];\n}\n\nconst postId = body.id;\n// Remember which post the session article became, so \"image <term>\" straight after posting goes to it.\nif (p.source !== 'scheduled') {\n  const sd = $getWorkflowStaticData('global');\n  const art = sd['article_' + p.chatId];\n  if (art) { art.postedId = postId; art.postedAt = Date.now(); art.postedStatus = body.status; }\n}\nconst link = body.link || ('https://promomag.co.uk/?p=' + postId);\nconst edit = 'https://promomag.co.uk/wp-admin/post.php?post=' + postId + '&action=edit';\nconst verb = p.action === 'update' ? 'updated' : 'saved';\nlet text = body.status === 'publish'\n  ? '🚀 *Published on PromoMag*\\n\\n' + mdSafe(p.title) + '\\n\\n🔗 [View Article](' + link + ')\\n🔗 [Edit in WP Admin](' + edit + ')'\n  : '✅ *Draft ' + verb + ' on PromoMag*\\n\\n' + mdSafe(p.title) + '\\n\\n🔗 [Open in WP Admin](' + edit + ')\\n\\n_Review and publish when ready._';\nif (p.autoPublished && body.status === 'publish') text += '\\n\\n\\u23f1\\ufe0f Published automatically: no response within 6 hours and the fact check had passed.';\nif (p.forcedDraftReason) text += '\\n\\n⛔ *Kept as a draft, not published:* ' + mdSafe(p.forcedDraftReason);\nif (p.action === 'update') text += '\\n\\nUpdated the existing draft (ID ' + postId + ') instead of creating a duplicate.';\n\nreturn [{ json: { chatId: p.chatId, text, postId, link, status: body.status } }];\n"
       },
       "name": "Format Publish Result",
       "type": "n8n-nodes-base.code",
@@ -2038,14 +2092,17 @@
         0
       ],
       "id": "adf575a5-f2ca-4ed7-8fa7-ce0eeea26489",
-      "webhookId": "7158c070-e7ae-4d8a-a3c7-78b5e2c42994"
+      "webhookId": "7158c070-e7ae-4d8a-a3c7-78b5e2c42994",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
         "width": 760,
         "height": 640,
         "color": 4,
-        "content": "## [PROMOMAG] Generate article (telegram + schedule) v23\n**Owner:** Jonathan · **Purpose:** research, write, illustrate and publish PromoMag.co.uk articles.\n\n**Triggers**\n- Telegram bot (owner only): category → 5 researched topics → outline → stance → article → image → post/publish. Also `image <term>`, `/status`, `/reset`, `social`.\n- Daily 07:00 schedule: rotates category, skips topics PromoMag covered in the last 30 days, tries up to 3 topics until one passes sourcing, then asks for Telegram approval (Publish / Tailor / Reject; reminder at 3h; at 6h a verified draft is published automatically and an unverified one discarded with its image).\n\n**Settings:** chat IDs, categories and the schedule rotation live in the **Config** node only.\n\n**Accuracy pipeline:** topic → Bing search for real article URLs → full text via reader (Config `research`) → dossier extraction with verbatim quotes, checked in code → writer (Writer LLM, temp 0.3) → fact check against the source text → one auto-revision → second check. Stories older than 14 days are not written. Anything the fact check still flags after its revision is corrected automatically (the checker's sourced fix, or the sentence removed); only a missing draft, missing sources, an unavailable check or an article that would be gutted stays draft-only. Every article ends with a one-sentence disclaimer and a list of its source articles. Manual runs from the Schedule Trigger use Config `testTopic`.\n\n**Shared steps:** both triggers use the same research, image (Pixabay → DALL-E fallback → WP media) and publish (tags → WP post) chains.\n\n**Downstream:** WordPress REST (n8n PromoMag), OpenAI, Pixabay (key inline in *Fetch Pixabay API* until moved to a credential), Telegram, sub-workflow *PromoMag Featured Image Swap*.\n\n**Run log:** one row per run in the n8n data table `promomag_run_log` (executions are pruned after 14 days).\n\n**Errors:** unhandled failures alert via *[SHARED] Error handler*. Source of truth: GitHub Shino007/n8n-workflows."
+        "content": "## [PROMOMAG] Generate article (telegram + schedule) v23\n**Owner:** Jonathan · **Purpose:** research, write, illustrate and publish PromoMag.co.uk articles.\n\n**Triggers**\n- Telegram bot (owner only): category → 5 researched topics → outline → stance → article → image → post/publish. Also `image <term>` (changes the image of the article you are working on, or the newest post; add `for <title words>` or `for <post ID>` to pick another), `/status`, `/reset`, `social`. All Telegram sends retry 3 times.\n- Daily 07:00 schedule: rotates category, skips topics PromoMag covered in the last 30 days, tries up to 3 topics until one passes sourcing, then asks for Telegram approval (Publish / Tailor / Reject; reminder at 3h; at 6h a verified draft is published automatically and an unverified one discarded with its image).\n\n**Settings:** chat IDs, categories and the schedule rotation live in the **Config** node only.\n\n**Accuracy pipeline:** topic → Bing search for real article URLs → full text via reader (Config `research`) → dossier extraction with verbatim quotes, checked in code → writer (Writer LLM, temp 0.3) → fact check against the source text → one auto-revision → second check. Stories older than 14 days are not written. Anything the fact check still flags after its revision is corrected automatically (the checker's sourced fix, or the sentence removed); only a missing draft, missing sources, an unavailable check or an article that would be gutted stays draft-only. Every article ends with a one-sentence disclaimer and a list of its source articles. Manual runs from the Schedule Trigger use Config `testTopic`.\n\n**Shared steps:** both triggers use the same research, image (Pixabay → DALL-E fallback → WP media) and publish (tags → WP post) chains.\n\n**Downstream:** WordPress REST (n8n PromoMag), OpenAI, Pixabay (key inline in *Fetch Pixabay API* until moved to a credential), Telegram, sub-workflow *PromoMag Featured Image Swap*.\n\n**Run log:** one row per run in the n8n data table `promomag_run_log` (executions are pruned after 14 days).\n\n**Errors:** unhandled failures alert via *[SHARED] Error handler*. Source of truth: GitHub Shino007/n8n-workflows."
       },
       "name": "Overview",
       "type": "n8n-nodes-base.stickyNote",
@@ -2400,7 +2457,10 @@
         7800,
         1400
       ],
-      "webhookId": "e0781f6f-508c-4e72-96e8-a8307b6046ba"
+      "webhookId": "e0781f6f-508c-4e72-96e8-a8307b6046ba",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -2451,7 +2511,10 @@
         7800,
         1800
       ],
-      "webhookId": "9539720f-4633-4eea-afca-3a066223a28c"
+      "webhookId": "9539720f-4633-4eea-afca-3a066223a28c",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -3027,7 +3090,10 @@
         }
       },
       "webhookId": "6b3555a4-568f-42d5-a753-630caf847667",
-      "id": "9905214d-f266-4c10-ac98-918a8ccdee22"
+      "id": "9905214d-f266-4c10-ac98-918a8ccdee22",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
@@ -3332,6 +3398,109 @@
       ],
       "onError": "continueRegularOutput",
       "id": "d962d5b5-ec1f-4531-adc2-cd724de98ffb"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "622ace54-bb88-4a00-b2bc-12c2aacd8967",
+              "leftValue": "={{ $json.imageForSession }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Image For Session Article?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "id": "44d600ee-f352-4c1e-9e8e-abae4f9d12cc",
+      "position": [
+        2140,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8ceb1add-7c7b-4d51-b6c2-1a1ec0c3649d",
+              "leftValue": "={{ $json.postedId }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Already Posted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "id": "c2bb8ace-10da-4b0e-8dae-fe5963bd970f",
+      "position": [
+        8320,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://promomag.co.uk/wp-json/wp/v2/posts/{{ $json.postedId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ featured_media: $json.wpMediaId }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "name": "Set Posted Featured Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "c10b9268-6ac0-46bd-8023-dfa0423ffa2b",
+      "position": [
+        8540,
+        220
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "jkmcRGFCJbTsbiYb",
+          "name": "n8n PromoMag"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2
     }
   ],
   "connections": {
@@ -3477,7 +3646,7 @@
       "main": [
         [
           {
-            "node": "Call Image Swap",
+            "node": "Image For Session Article?",
             "type": "main",
             "index": 0
           }
@@ -4200,7 +4369,7 @@
         ],
         [
           {
-            "node": "Send Image Preview",
+            "node": "Already Posted?",
             "type": "main",
             "index": 0
           }
@@ -4926,6 +5095,53 @@
         [
           {
             "node": "Build Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Image For Session Article?": {
+      "main": [
+        [
+          {
+            "node": "Build Pixabay Query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Image Swap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already Posted?": {
+      "main": [
+        [
+          {
+            "node": "Set Posted Featured Image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Image Preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Posted Featured Image": {
+      "main": [
+        [
+          {
+            "node": "Send Image Preview",
             "type": "main",
             "index": 0
           }
