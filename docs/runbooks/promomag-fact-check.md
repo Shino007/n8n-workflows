@@ -113,6 +113,51 @@ Tests: 42 in `scripts/tests/promomag-v23-nodes.test.js`, including execution 159
 
 **Deployed 12 Dec 2026:** n8n version `dd7db003` from commit `60ffcfc`. Roll back by restoring `794fb777`.
 
+## Image command targeting and Telegram retries (14 Dec 2026)
+
+**Image command.** `image <term>` always changed the newest post in WordPress. On 14 Dec, both "image president trump" (07:46) and "image change to cyber" (14:10) targeted post 2488 (Gotye/Doechii). The Russia article being written in Telegram wasn't posted until 14:11 (post 2491). The search also used "change to cyber" literally. Now:
+- **No target named:** the command goes to the article you're working on (written in the session and not yet posted, or posted within the last 2 hours) through v23's own image step (Image For Session Article?). The new image is stored on that article. If the article is already in WordPress, Set Posted Featured Image puts it on that post too. Format Publish Result records `postedId`/`postedAt` on the session article.
+- **`image <term> for <title words>` or `for <post ID>`:** goes to the Image Swap sub-workflow, which now reads that post (or the 20 most recent posts) and picks the newest one whose title contains every hint word. An unmatched hint is reported, not guessed.
+- **Command words** (change, use, swap, to, the, image…) are stripped from the search term in both places.
+
+**Telegram retries.** The 14 Dec 07:00 run (1606) produced a verified article, then failed when one `sendMessage` hit `ECONNRESET`. Telegram nodes had no retry, so the article was lost and media 2489 was left unused. Every Telegram node in v23 (22) and Image Swap (5) now retries 3 times, 5 s apart.
+
+Tests: `scripts/tests/promomag-v23-nodes.test.js` covers both workflows (56 pass), including the exact 14 Dec messages.
+
+**Staging and deploy (14 Dec).** A staging copy of v23 ran the test topic end to end (execution 1621): the fact check passed 8/8 and the approval message went out through the retry-enabled Telegram nodes. It was then rejected (1622), and its image (media 2492) was deleted. Both workflows were deployed from commit `a19b642`:
+- **v23:** live version `6f833e21`. It matches the repo node for node, apart from the inline Pixabay key in Fetch Pixabay API. Roll back with `dd7db003`.
+- **Image Swap:** live version `ec00d880`. Roll back with `6445f06a`.
+
+The deploy saves Image Swap as a draft, so it had to be published separately. The staging copy and the temporary helper workflows are archived. Neither the image path nor a retried Telegram send has run in production yet.
+
+## Shared image picker and recency targeting (20 Dec 2026)
+
+**Why.** Every scheduled run from 15 to 20 Dec took Pixabay's most popular hit for the first three long words of the scene description ("podium microphones against", "gavel resting stack", "vast expanse pacific", "office building glass"), unseen. On 19 Dec "Update image for NOAA" (1635) wasn't recognised, and "Image sea" (1636) went to the stale 14 Dec Russia session article, leaving media 2503 unused.
+
+**PromoMag Image Picker** (new sub-workflow `Ge5uJvaxY5Jngj2V`, `workflows/promomag/promomag-image-picker.json`), called by both v23 and Image Swap:
+- **Plan:** gpt-4o-mini writes 2–3 short, photographable searches from the title, summary and scene idea. No person or company names; UK money stories say pound/sterling. With a user term, every search must contain it.
+- **Search:** Pixabay (up to 4 searches, 8 results each). Code drops illustrations/vectors/AI images, euro notes unless the story is about Europe, and animals unless the story mentions them.
+- **Pick:** gpt-4o looks at up to 9 thumbnails (low detail) and picks one, or says none fits (then DALL-E makes one). Never a real identifiable person. With a user term it always picks one.
+- **Fallbacks:** a failed or unparseable model reply takes the first candidate; no results returns `found: false`.
+- **Cost:** about 0.2–0.5p per image.
+- The Pixabay key now lives only in the picker's Search Pixabay node (still inline; moving it to a credential is still to do). v23 no longer holds it.
+
+**Targeting.**
+- Accepted commands: `image`, `image <term>`, and plain wording such as "update image for NOAA", "new image for 2502 to sea".
+- A plain command goes to whichever is newer: the Telegram session article or the newest WordPress post (Fetch Newest Post → Choose Image Target). A session article older than 24 hours is no longer treated as in progress.
+- The preview caption says why the image was chosen.
+
+**Tests.** 71 pass in `scripts/tests/promomag-v23-nodes.test.js`, including the exact 19 Dec messages.
+
+**Picker trials (live picker, test harness).** Run 1640 picked a Trump photo, euro notes and manta rays; prompts were tightened. Run 1649 still let euro notes and an illustration through; code tag rules were added. Run 1658: Trump/Modi → none (DALL-E), FCA → contract signing at a dealership, TV licence → retro television, NOAA → diving helmet, Aquiline → wealth-management reception.
+
+**Staging and deploy (20 Dec).** A staging copy of v23 ran the test topic (1665): the picker planned "ai cybersecurity", "digital network", "cybersecurity technology" and picked a cybersecurity shield photo; fact check 10/10. It was rejected (1667) and its image (media 2506) deleted. Deployed:
+- **Picker:** created and published; active version `40507e2f`.
+- **v23:** live version `f37f6bfc`, from commit `acd2b67`; matches the repo node for node. Roll back with `6f833e21`.
+- **Image Swap:** live version `6ac54f6e`, from commit `306d2a1`. Roll back with `ec00d880`.
+
+Unused media 2503 and 2489 were deleted. The staging copy and temporary helper workflows are archived. Neither the Telegram image path nor the Image Swap picker path has run in production yet.
+
 ## What this does not cover
 - **Social pack:** it still writes from the stored article without a fact check. It reuses only the article's own facts, but it isn't gated.
 - **Scheduled fallback after the fact check:** TOPIC 2 and 3 are tried when a topic fails the *dossier* stage (no sources, too few confirmed facts, stale). A topic that passes the dossier but then fails the fact check still goes to approval as draft-only rather than looping, to keep a run's token use bounded.

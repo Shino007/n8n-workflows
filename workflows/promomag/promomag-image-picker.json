@@ -1,0 +1,307 @@
+{
+  "id": "Ge5uJvaxY5Jngj2V",
+  "name": "PromoMag Image Picker",
+  "nodes": [
+    {
+      "id": "ac998b21-cf7b-4610-8a1e-dcf476bd45a6",
+      "name": "Called by PromoMag",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "49b9a38d-7148-4e32-96bb-5038e7889340",
+      "name": "Prepare Picker Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Shared by v23 (scheduled + Telegram articles) and the Image Swap sub-workflow.\n// Input: title, summary (article text or excerpt), imageDescription (the writer's scene), userTerm\n// (words the owner typed after \"image\", may be empty) and category.\nconst j = $input.first().json || {};\nconst clean = (s, n) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ')\n  .replace(/\\[\\/?BLOCK[^\\]]*\\]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst title = clean(j.title, 200);\nconst summary = clean(j.summary || j.excerpt || j.content, 1200);\nconst imageDescription = clean(j.imageDescription, 300);\nconst userTerm = clean(j.userTerm, 60).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst category = clean(j.category, 60);\n\nconst system = [\n  'You write Pixabay search queries for the featured image of a UK news magazine article.',\n  'Return JSON only: {\"queries\": [\"...\", \"...\", \"...\"]}',\n  'Rules:',\n  '- 2 or 3 queries, each 1 to 3 plain words, most specific first.',\n  '- Name concrete, photographable subjects from the story: the industry, object, place or activity (for example \"deep sea mining\", \"research ship ocean\", \"car dealership\", \"television licence\"). Pixabay matches every word, so use no adjectives, verbs or filler words.',\n  '- Never use a person\\'s or company\\'s name: the image must not show a real, identifiable person, and stock libraries have no company photos. Use what they are or do instead (\"wealth management\", not the firm\\'s name; \"election rally\" or \"national flags\", not a politician\\'s name). Well-known places, landmarks and national flags are fine.',\n  '- UK money stories: say \"pound\" or \"sterling\", never other currencies.',\n  '- If a USER TERM is given, every query must contain the user term\\'s words (user term \"sea\" for a deep-sea mining story: \"deep sea\", \"sea ship\", \"sea\").',\n  '- Make the last query broad enough to return results.'\n].join('\\n');\nconst user = 'TITLE: ' + title + '\\nCATEGORY: ' + (category || '-') + '\\nSUMMARY: ' + (summary || '-') +\n  '\\nWRITER\\'S SCENE IDEA: ' + (imageDescription || '-') + '\\nUSER TERM: ' + (userTerm || '-');\n\nconst request = {\n  model: 'gpt-4o-mini', temperature: 0.2, max_tokens: 120,\n  response_format: { type: 'json_object' },\n  messages: [{ role: 'system', content: system }, { role: 'user', content: user }]\n};\nreturn [{ json: { title, summary, imageDescription, userTerm, category, request } }];"
+      }
+    },
+    {
+      "id": "f19a32fe-daa1-46a7-8929-3001e7afe2f0",
+      "name": "Plan Searches",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "hi9jgbWx4TTKkRVO",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "id": "e4be7f19-644d-489c-94ee-9c5654eb558c",
+      "name": "Build Search Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One item per search, so Search Pixabay runs once for each.\nconst p = $('Prepare Picker Input').first().json;\nconst norm = (q) => String(q || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/)\n  .filter(w => w.length > 1).slice(0, 3).join(' ');\nlet planned = [];\ntry {\n  const o = JSON.parse((($input.first().json || {}).choices || [])[0].message.content);\n  if (Array.isArray(o.queries)) planned = o.queries;\n} catch (e) { planned = []; }\nlet queries = planned.map(norm).filter(Boolean);\n// An owner's term must be kept: 19 Dec test, \"sea\" for the NOAA story was planned as \"polymetallic nodules\".\nconst termWords = p.userTerm ? norm(p.userTerm).split(' ') : [];\nif (termWords.length) queries = queries.filter(q => termWords.some(w => q.split(' ').includes(w)));\nqueries = queries.slice(0, 3);\nconst plannedBy = queries.length ? 'ai' : 'fallback';\n\n// The owner's own words are always searched as well.\nif (p.userTerm) queries.push(norm(p.userTerm));\n\nif (!queries.length) {\n  // Planner unavailable: the old behaviour, three content words from the scene idea or title.\n  const stop = new Set(['the','a','an','of','in','on','at','to','for','with','and','or','but','is','are','was','were','be',\n    'its','it','this','that','by','from','as','into','their','there','while','also','very','against','resting','vast',\n    'expanse','featuring','showing','displaying','set','modern','large','small','close','dramatic','vivid']);\n  const pick = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/)\n    .filter(w => w.length > 3 && !stop.has(w)).slice(0, 3).join(' ');\n  queries.push(pick(p.imageDescription) || pick(p.title) || 'editorial news');\n}\nqueries = [...new Set(queries)].slice(0, 4);\nreturn queries.map((query, i) => ({ json: { query, i, plannedBy } }));"
+      }
+    },
+    {
+      "id": "b2f30fe6-4086-47f8-aa06-d9089a948180",
+      "name": "Search Pixabay",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "=https://pixabay.com/api/?key=REDACTED_API_KEY&q={{ encodeURIComponent($json.query) }}&image_type=photo&orientation=horizontal&min_width=1280&safesearch=true&per_page=8&order=popular",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "92797c89-2e92-4e8f-a4bb-d469cd57e033",
+      "name": "Collect Candidates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Interleave the top results of each search (best of each first), drop duplicates, keep 9.\nconst p = $('Prepare Picker Input').first().json;\nconst searches = $('Build Search Items').all().map(x => x.json);\nconst results = $input.all().map(x => x.json || {});\nconst MAX = 9;\n// Hard rules on Pixabay's tags; the model let these through in testing (20 Dec): euro notes for UK car-finance\n// and TV-licence stories, manta rays for deep-sea mining, a piggy-bank illustration for a wealth manager.\nconst story = (p.title + ' ' + p.summary).toLowerCase();\nconst blocked = (tags) => {\n  const t = String(tags || '').toLowerCase();\n  if (/\\b(illustration|clipart|cartoon|ai[- ]generated|vector)\\b/.test(t)) return true;\n  if (/\\beuros?\\b/.test(t) && !/\\beuros?\\b|europe|\\beu\\b|eurozone/.test(story)) return true;\n  if (/\\b(wildlife|animals?|pets?)\\b/.test(t) && !/\\b(wildlife|animals?|species|zoo|pets?|birds?|fish|whales?|marine life)\\b/.test(story)) return true;\n  return false;\n};\nlet lists = results.map((r, k) => (Array.isArray(r.hits) ? r.hits : [])\n  .filter(h => h && (h.largeImageURL || h.webformatURL) && !blocked(h.tags))\n  .map(h => ({ h, query: (searches[k] || {}).query || '' })));\n// The owner asked for something specific: only offer photos from searches that contain their words.\nconst termWords = p.userTerm ? p.userTerm.split(' ') : [];\nif (termWords.length) {\n  const kept = lists.filter(l => l.length && termWords.some(w => l[0].query.split(' ').includes(w)));\n  if (kept.length) lists = kept;\n}\nconst seen = new Set();\nconst candidates = [];\nfor (let rank = 0; rank < 10 && candidates.length < MAX; rank++) {\n  for (const l of lists) {\n    const x = l[rank];\n    if (!x || seen.has(x.h.id)) continue;\n    seen.add(x.h.id);\n    candidates.push({\n      n: candidates.length + 1, id: x.h.id, query: x.query, tags: String(x.h.tags || ''),\n      imageUrl: x.h.largeImageURL || x.h.webformatURL,\n      thumb: x.h.previewURL || x.h.webformatURL || x.h.largeImageURL\n    });\n    if (candidates.length >= MAX) break;\n  }\n}\nconst queries = searches.map(s => s.query);\n\nconst system = [\n  'You choose the featured image for a UK news magazine article from numbered stock photos.',\n  'Pick the photo a reader would immediately connect with the story\\'s subject. Prefer the actual subject (the industry, object, place or activity) over generic symbols, realistic editorial photos over illustrations or collages, and photos without visible text.',\n  'Never choose a photo of a real, identifiable person, even one named in the story (a politician, celebrity or executive): choose a scene, place, object or symbol instead.',\n  'Reject photos of a different subject, logos or brands unrelated to the story, text-heavy graphics, foreign banknotes or coins for a UK story (pounds are fine), animals or wildlife unless the story is about them, and anything misleading for a news story (a crashed car for a finance story, a festive scene for a lawsuit).',\n  p.userTerm\n    ? 'The owner asked for \"' + p.userTerm + '\": choose the best photo that matches that request and suits the story. Always choose one.'\n    : 'Use choice 0 only if every photo is unrelated, misleading or breaks a rule above. A fitting symbolic photo (national flags, a podium, a courtroom, a city skyline) is better than none.',\n  'Return JSON only: {\"choice\": <number>, \"reason\": \"<one short sentence>\"}'\n].join('\\n');\nconst content = [{ type: 'text', text: 'TITLE: ' + p.title + '\\nSUMMARY: ' + (p.summary || '-').slice(0, 700) +\n  '\\n\\nCANDIDATES:\\n' + candidates.map(c => c.n + '. tags: ' + c.tags + ' (search: ' + c.query + ')').join('\\n') }];\nfor (const c of candidates) {\n  content.push({ type: 'text', text: 'Photo ' + c.n + ':' });\n  content.push({ type: 'image_url', image_url: { url: c.thumb, detail: 'low' } });\n}\nconst request = {\n  model: 'gpt-4o', temperature: 0, max_tokens: 100,\n  response_format: { type: 'json_object' },\n  messages: [{ role: 'system', content: system }, { role: 'user', content }]\n};\nreturn [{ json: { hasCandidates: candidates.length > 0, candidates, queries, plannedBy: (searches[0] || {}).plannedBy || '', request } }];"
+      }
+    },
+    {
+      "id": "abfb3043-f424-4835-9123-2210d1b356b6",
+      "name": "Any Candidates?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "45726ab6-cb1e-490e-ae5a-d43d124c0cfd",
+              "leftValue": "={{ $json.hasCandidates }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "bf9f0653-d928-4498-a203-d1b4674dd933",
+      "name": "Pick Best Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        -120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "hi9jgbWx4TTKkRVO",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "id": "08939491-435a-449b-a9a6-55af4aa70eac",
+      "name": "Finalise Pick",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Output: found, imageUrl, query, tags, reason, pickedBy (ai / fallback / none), queries.\nconst c = $('Collect Candidates').first().json;\nconst p = $('Prepare Picker Input').first().json;\nconst base = { found: false, imageUrl: null, query: '', tags: '', reason: '', pickedBy: 'none',\n  queries: c.queries, plannedBy: c.plannedBy, candidates: c.candidates.length };\nif (!c.candidates.length) {\n  return [{ json: { ...base, reason: 'No Pixabay results for: ' + c.queries.join(', ') } }];\n}\nconst use = (cand, pickedBy, reason) => ({ json: { ...base, found: true, imageUrl: cand.imageUrl, query: cand.query,\n  tags: cand.tags, pixabayId: cand.id, reason, pickedBy } });\n\nlet choice = null, reason = '';\ntry {\n  const o = JSON.parse((($input.first().json || {}).choices || [])[0].message.content);\n  choice = Number(o.choice);\n  reason = String(o.reason || '').replace(/\\s+/g, ' ').trim().slice(0, 200);\n} catch (e) { choice = null; }\n\nif (choice === null || !Number.isFinite(choice)) {\n  // Image check unavailable (API error or unreadable reply): fall back to the top result, as before.\n  return [use(c.candidates[0], 'fallback', 'Image check unavailable, so the top search result was used.')];\n}\nif (choice === 0) {\n  if (p.userTerm) return [use(c.candidates[0], 'fallback', 'No close match for \"' + p.userTerm + '\", so the top result was used.')];\n  return [{ json: { ...base, pickedBy: 'ai-none', reason: reason || 'None of the stock photos fitted the story.' } }];\n}\nconst cand = c.candidates.find(x => x.n === choice);\nif (!cand) return [use(c.candidates[0], 'fallback', 'The image check named a photo that does not exist, so the top result was used.')];\nreturn [use(cand, 'ai', reason)];"
+      }
+    },
+    {
+      "id": "01e71393-9b2a-41bb-80a6-9b9bc5ca1795",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -360
+      ],
+      "parameters": {
+        "width": 760,
+        "height": 300,
+        "content": "## PromoMag Image Picker\nCalled by *[PROMOMAG] Generate article v23* (scheduled and Telegram articles) and *PromoMag Featured Image Swap* (`image ... for <post>`).\n\n1. **Plan Searches** (gpt-4o-mini): 2-3 specific Pixabay searches from the title, summary and the writer's scene idea. The owner's own term is always searched too.\n2. **Search Pixabay**: 8 results per search; up to 9 candidates, best of each search first.\n3. **Pick Best Image** (gpt-4o, low-detail thumbnails + tags): picks the photo that fits the story, or 0 for none (the caller then uses DALL-E).\n\nIf an OpenAI call fails, it falls back to the top search result, as before. Returns `found, imageUrl, query, tags, reason, pickedBy`.\nPixabay key: inline in *Search Pixabay* (REDACTED in git; the deploy keeps the live value)."
+      }
+    }
+  ],
+  "connections": {
+    "Called by PromoMag": {
+      "main": [
+        [
+          {
+            "node": "Prepare Picker Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Picker Input": {
+      "main": [
+        [
+          {
+            "node": "Plan Searches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Searches": {
+      "main": [
+        [
+          {
+            "node": "Build Search Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Search Items": {
+      "main": [
+        [
+          {
+            "node": "Search Pixabay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Pixabay": {
+      "main": [
+        [
+          {
+            "node": "Collect Candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Candidates": {
+      "main": [
+        [
+          {
+            "node": "Any Candidates?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Candidates?": {
+      "main": [
+        [
+          {
+            "node": "Pick Best Image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finalise Pick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Best Image": {
+      "main": [
+        [
+          {
+            "node": "Finalise Pick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "QjNpLyKeMF4dFaQr",
+    "availableInMCP": true
+  },
+  "active": true,
+  "tags": []
+}
