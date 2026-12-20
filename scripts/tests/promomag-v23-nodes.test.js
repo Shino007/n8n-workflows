@@ -572,6 +572,16 @@ test('picker: results are interleaved (best of each search first), de-duplicated
   const none = runPicker('Collect Candidates', { input: [{ hits: [] }], runData: { 'Prepare Picker Input': [prep], 'Build Search Items': [{ query: 'x' }] } })[0].json;
   assert.strictEqual(none.hasCandidates, false);
 });
+test('picker: tag rules drop illustrations, euro notes and animals unless the story is about them', () => {
+  const prep = runPicker('Prepare Picker Input', { input: [{ title: 'FCA Withdraws Defence of Car Finance Scheme', summary: 'UK motorists.' }] })[0].json;
+  const hs = [{ id: 1, tags: 'toy-car, euro, banknote', largeImageURL: 'a' }, { id: 2, tags: 'piggy bank, illustration', largeImageURL: 'b' },
+    { id: 3, tags: 'manta, wildlife, sea', largeImageURL: 'c' }, { id: 4, tags: 'car, dealership, pound', largeImageURL: 'd' }];
+  const c = runPicker('Collect Candidates', { input: [{ hits: hs }], runData: { 'Prepare Picker Input': [prep], 'Build Search Items': [{ query: 'car finance' }] } })[0].json;
+  assert.deepStrictEqual(c.candidates.map(x => x.id), [4]);
+  const eu = runPicker('Prepare Picker Input', { input: [{ title: 'Eurozone inflation falls', summary: 'The euro rose.' }] })[0].json;
+  const e = runPicker('Collect Candidates', { input: [{ hits: hs }], runData: { 'Prepare Picker Input': [eu], 'Build Search Items': [{ query: 'x' }] } })[0].json;
+  assert.ok(e.candidates.some(x => x.id === 1));
+});
 test('picker: the model\'s choice is used; 0 means none; failures fall back to the top result', () => {
   const prep = runPicker('Prepare Picker Input', { input: [noaa] })[0].json;
   const coll = { candidates: [{ n: 1, id: 1, query: 'a', tags: 't1', imageUrl: 'u1' }, { n: 2, id: 5, query: 'b', tags: 't2', imageUrl: 'u2' }], queries: ['a', 'b'], plannedBy: 'ai' };
