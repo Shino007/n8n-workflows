@@ -390,45 +390,102 @@ test('prompts: relative dates, British English, no closing commentary, fact-chec
   assert.ok(/do not apologise and do not stop/.test(node('Research Agent').parameters.options.systemMessage));
 });
 
-// ------------------------------------------------------------------ Image command targeting (14 Dec: "image change to cyber" went to post 2488)
+// ------------------------------------------------------------------ Image command targeting
+// 14 Dec: "image change to cyber" went to post 2488. 19 Dec: "Update image for NOAA" was not understood, and
+// "Image sea" went to the five-day-old Russia article instead of NOAA post 2502, published a minute earlier.
 const imgStage = (text, session, article) => run('Detect Stage', { input: [{ message: { text, chat: { id: 77 } } }], runData: { Config: [[{ cfg: CFG }]] },
   staticData: { session_77: session, ...(article ? { article_77: article } : {}) } })[0].json;
-const russia = { title: 'UK Accuses Russia of Cyberattack on Energy Sector, Sanctions FSB Center 16', wpMediaId: 2490 };
-test('"image change to cyber" on an unposted article targets that article and searches "cyber"', () => {
+const russia = { title: 'UK Accuses Russia of Cyberattack on Energy Sector, Sanctions FSB Center 16', wpMediaId: 2490,
+  content: 'The UK accused Russia of a cyberattack on the energy sector.', createdAt: Date.now() - 600000 };
+test('"image change to cyber" on a fresh unposted article targets that article and searches "cyber"', () => {
   const d = imgStage('image change to cyber', { stage: 'ARTICLE_READY' }, russia);
   assert.strictEqual(d.isImage, true); assert.strictEqual(d.imageQuery, 'cyber'); assert.strictEqual(d.imageForSession, true);
-  assert.ok(/article you are working on/.test(d.statusMsg));
+  assert.ok(d.imageSessionTime > 0);
 });
 test('just after posting (under 2 hours) the image still goes to that article', () => {
   const d = imgStage('image power station', { stage: 'ARTICLE_READY' }, { ...russia, postedId: 2491, postedAt: Date.now() - 60000 });
-  assert.strictEqual(d.imageForSession, true); assert.strictEqual(d.imageQuery, 'power station');
+  assert.strictEqual(d.imageForSession, true); assert.strictEqual(d.imageQuery, 'power station'); assert.strictEqual(d.imageSessionPostId, 2491);
 });
-test('an old posted session or no session goes to the image-swap sub-workflow', () => {
+test('19 Dec "Image sea": a session article over 24 hours old (or with no creation time) is not the target', () => {
+  assert.strictEqual(imgStage('Image sea', { stage: 'ARTICLE_READY' }, { ...russia, createdAt: undefined }).imageForSession, false);
+  assert.strictEqual(imgStage('Image sea', { stage: 'ARTICLE_READY' }, { ...russia, createdAt: Date.now() - 5 * 86400000 }).imageForSession, false);
   assert.strictEqual(imgStage('image cyber', { stage: 'ARTICLE_READY' }, { ...russia, postedId: 2491, postedAt: Date.now() - 5 * 3600000 }).imageForSession, false);
   assert.strictEqual(imgStage('image president trump', { stage: 'IDLE' }, null).imageForSession, false);
 });
-test('"for <title words>" and "for <post ID>" pick a post explicitly', () => {
+test('19 Dec "Update image for NOAA" is understood: target NOAA, no search term needed', () => {
+  const d = imgStage('Update image for NOAA', { stage: 'ARTICLE_READY' }, russia);
+  assert.strictEqual(d.isImage, true); assert.strictEqual(d.isWPIntent, false); assert.strictEqual(d.isUnknown, false);
+  assert.strictEqual(d.imageTitleHint, 'NOAA'); assert.strictEqual(d.imageQuery, ''); assert.strictEqual(d.imageForSession, false);
+});
+test('plain wording: "new picture for 2502 to ocean floor", "change the image for the NOAA article"', () => {
+  const a = imgStage('new picture for 2502 to ocean floor', { stage: 'IDLE' }, null);
+  assert.strictEqual(a.isImage, true); assert.strictEqual(a.imagePostId, 2502); assert.strictEqual(a.imageQuery, 'ocean floor');
+  const b = imgStage('Can you change the image for the NOAA article', { stage: 'IDLE' }, null);
+  assert.strictEqual(b.isImage, true); assert.strictEqual(b.imageTitleHint, 'NOAA'); assert.strictEqual(b.imageQuery, '');
+});
+test('"for <title words>" and "for <post ID>" still work; "image" alone is allowed', () => {
   const a = imgStage('image cyber attack for russia', { stage: 'ARTICLE_READY' }, russia);
   assert.strictEqual(a.imageForSession, false); assert.strictEqual(a.imageTitleHint, 'russia'); assert.strictEqual(a.imageQuery, 'cyber attack');
   const b = imgStage('image president trump for 2483', { stage: 'IDLE' }, null);
   assert.strictEqual(b.imagePostId, 2483); assert.strictEqual(b.imageQuery, 'president trump');
+  const c = imgStage('image change it', { stage: 'ARTICLE_READY' }, russia);
+  assert.strictEqual(c.isImage, true); assert.strictEqual(c.imageQuery, '');
+  assert.strictEqual(imgStage('image california forest', { stage: 'IDLE' }, null).imageQuery, 'california forest');
 });
-test('an image command with only filler words asks for a search term', () => {
-  assert.strictEqual(imgStage('image change it', { stage: 'ARTICLE_READY' }, russia).isImage, false);
+test('ordinary messages are not image commands', () => {
+  assert.strictEqual(imgStage('publish to wordpress', { stage: 'ARTICLE_READY' }, russia).isImage, false);
+  assert.strictEqual(imgStage('post to WordPress with the image', { stage: 'ARTICLE_READY' }, russia).isImage, false);
+  assert.strictEqual(imgStage('2', { stage: 'AWAITING_TOPIC' }, null).isImage, false);
 });
-test('the session image step searches the requested term and flags the posted article for update', () => {
-  const q = run('Build Pixabay Query', { runData: { 'Detect Stage': [[{ imageForSession: true, imageQuery: 'cyber security grid' }]],
+
+const choose = (detect, wpBody) => run('Choose Image Target', { input: [wpBody === undefined ? { error: { message: 'timeout' } } : { body: wpBody }],
+  runData: { 'Detect Stage': [[detect]] } })[0].json;
+const iso = (ms) => new Date(ms).toISOString().slice(0, 19);
+test('choose target: the Telegram article wins only if it is newer than the newest WordPress post', () => {
+  const d = { imageForSession: true, imageSessionTime: Date.now() - 3600000, imageSessionPostId: 0, imagePostId: 0, imageTitleHint: '', imageQuery: 'sea' };
+  const older = choose(d, [{ id: 2500, date_gmt: iso(Date.now() - 7200000) }]);
+  assert.strictEqual(older.imageForSession, true); assert.strictEqual(older.imagePostId, 0);
+  const newer = choose(d, [{ id: 2502, date_gmt: iso(Date.now() - 60000) }]);
+  assert.strictEqual(newer.imageForSession, false); assert.strictEqual(newer.imagePostId, 2502);
+  const own = choose({ ...d, imageSessionPostId: 2491 }, [{ id: 2491, date_gmt: iso(Date.now()) }]);
+  assert.strictEqual(own.imageForSession, true);
+  assert.strictEqual(choose(d, undefined).imageForSession, true, 'WordPress unreachable: keep the session decision');
+});
+test('choose target: no session goes to the newest post by ID; a title hint is left to Image Swap', () => {
+  const d = { imageForSession: false, imagePostId: 0, imageTitleHint: '' };
+  assert.strictEqual(choose(d, [{ id: 2505, date_gmt: iso(Date.now()) }]).imagePostId, 2505);
+  assert.strictEqual(choose({ ...d, imageTitleHint: 'noaa' }, [{ id: 2505, date_gmt: iso(Date.now()) }]).imagePostId, 0);
+  assert.strictEqual(choose({ ...d, imagePostId: 2483 }, [{ id: 2505, date_gmt: iso(Date.now()) }]).imagePostId, 2483);
+});
+test('the session image step passes the owner\'s term and the article context to the picker', () => {
+  const q = run('Build Pixabay Query', { runData: { 'Choose Image Target': [[{ imageForSession: true, imageQuery: 'cyber security grid' }]],
     'Telegram Trigger': [[{ message: { chat: { id: 77 } } }]] }, staticData: { article_77: { ...russia, imageDescription: 'An office building' } } })[0].json;
-  assert.strictEqual(q.query, 'cyber security grid'); assert.strictEqual(q.requested, true);
+  assert.strictEqual(q.query, 'cyber security grid'); assert.strictEqual(q.userTerm, 'cyber security grid'); assert.strictEqual(q.requested, true);
+  assert.ok(q.summary.includes('cyberattack on the energy sector'));
+  const blank = run('Build Pixabay Query', { runData: { 'Choose Image Target': [[{ imageForSession: true, imageQuery: '' }]],
+    'Telegram Trigger': [[{ message: { chat: { id: 77 } } }]] }, staticData: { article_77: { ...russia } } })[0].json;
+  assert.strictEqual(blank.requested, true); assert.strictEqual(blank.userTerm, '');
   const sd = { article_77: { ...russia, postedId: 2491 } };
   const m = run('Store WP Media ID', { input: [{ body: { id: 2500, source_url: 'https://promomag.co.uk/x.jpg' } }],
-    runData: { 'Build Pixabay Query': [[{ ...q, chatId: 77, isScheduled: false }]] }, staticData: sd })[0].json;
-  assert.strictEqual(m.postedId, 2491); assert.strictEqual(sd.article_77.wpMediaId, 2500);
+    runData: { 'Build Pixabay Query': [[{ ...q, chatId: 77, isScheduled: false }]],
+      'Parse Pixabay Result': [[{ hasPixabay: true, imageReason: 'Shows a power grid control room.' }]] }, staticData: sd })[0].json;
+  assert.strictEqual(m.postedId, 2491); assert.strictEqual(sd.article_77.wpMediaId, 2500); assert.strictEqual(m.why, 'Shows a power grid control room.');
 });
-test('the normal writing flow still uses the scene description', () => {
-  const q = run('Build Pixabay Query', { runData: { 'Detect Stage': [[{ imageForSession: false }]], 'Telegram Trigger': [[{ message: { chat: { id: 77 } } }]] },
+test('the normal writing flow is not a request and has no owner term', () => {
+  const q = run('Build Pixabay Query', { runData: { 'Telegram Trigger': [[{ message: { chat: { id: 77 } } }]] },
     staticData: { article_77: { ...russia, imageDescription: 'Electricity pylons at dusk over a substation' } } })[0].json;
-  assert.strictEqual(q.query, 'electricity pylons dusk'); assert.strictEqual(q.requested, false);
+  assert.strictEqual(q.requested, false); assert.strictEqual(q.userTerm, ''); assert.strictEqual(q.imageDescription, 'Electricity pylons at dusk over a substation');
+});
+test('picker result: a found image goes ahead; none or a failed picker falls through to DALL-E', () => {
+  const rd = { 'Telegram Trigger': [[{ message: { chat: { id: 77 } } }]] };
+  const ok = run('Parse Pixabay Result', { input: [{ found: true, imageUrl: 'https://pixabay.com/a.jpg', query: 'deep sea', reason: 'Seabed.', pickedBy: 'ai' }], runData: rd })[0].json;
+  assert.strictEqual(ok.hasPixabay, true); assert.strictEqual(ok.imageUrl, 'https://pixabay.com/a.jpg'); assert.strictEqual(ok.imageReason, 'Seabed.');
+  assert.strictEqual(run('Parse Pixabay Result', { input: [{ found: false, pickedBy: 'ai-none', reason: 'None fit.' }], runData: rd })[0].json.hasPixabay, false);
+  assert.strictEqual(run('Parse Pixabay Result', { input: [{ error: { message: 'sub-workflow failed' } }], runData: rd })[0].json.hasPixabay, false);
+});
+test('session articles record when they were written', () => {
+  assert.ok(/createdAt: Date\.now\(\)/.test(codeOf('Parse Blocks')));
+  assert.ok(/createdAt: Date\.now\(\)/.test(codeOf('Approval Router')));
 });
 test('publishing from Telegram records the post on the session article', () => {
   const sd = { article_77: { ...russia } };
@@ -436,19 +493,112 @@ test('publishing from Telegram records the post on the session article', () => {
     runData: { 'Decide Post Action': [[{ chatId: 77, source: 'interactive', title: 'T', action: 'create' }]] }, staticData: sd });
   assert.strictEqual(sd.article_77.postedId, 2491); assert.ok(sd.article_77.postedAt > 0);
 });
-test('wiring: image intent splits between session article and image swap', () => {
+test('wiring: image intent checks the newest post, then splits; images come from the picker', () => {
   const targets = (src, i = 0) => ((wf.connections[src] || {}).main || [])[i].map(e => e.node);
-  assert.deepStrictEqual(targets('Is Image Intent?'), ['Image For Session Article?']);
+  assert.deepStrictEqual(targets('Is Image Intent?'), ['Fetch Newest Post']);
+  assert.deepStrictEqual(targets('Fetch Newest Post'), ['Choose Image Target']);
+  assert.deepStrictEqual(targets('Choose Image Target'), ['Image For Session Article?']);
   assert.deepStrictEqual(targets('Image For Session Article?', 0), ['Build Pixabay Query']);
   assert.deepStrictEqual(targets('Image For Session Article?', 1), ['Call Image Swap']);
+  assert.deepStrictEqual(targets('Build Pixabay Query'), ['Pick Image']);
+  assert.deepStrictEqual(targets('Pick Image'), ['Parse Pixabay Result']);
+  assert.deepStrictEqual(targets('Has Pixabay Image?', 1), ['Build DALL-E Prompt']);
   assert.deepStrictEqual(targets('Is Scheduled Image?', 1), ['Already Posted?']);
-  assert.deepStrictEqual(targets('Set Posted Featured Image'), ['Send Image Preview']);
+  assert.ok(!wf.nodes.some(n => n.name === 'Fetch Pixabay API'), 'v23 no longer calls Pixabay itself');
+  assert.strictEqual(node('Pick Image').parameters.options.waitForSubWorkflow, true);
+  assert.strictEqual(node('Pick Image').onError, 'continueRegularOutput');
 });
 test('every Telegram node retries (07:00 run 1606 failed on one ECONNRESET)', () => {
   for (const f of [WF, SWAP_WF]) {
     const bad = JSON.parse(fs.readFileSync(f, 'utf8')).nodes.filter(n => n.type === 'n8n-nodes-base.telegram' && !(n.retryOnFail && n.maxTries >= 3)).map(n => n.name);
     assert.deepStrictEqual(bad, [], f);
   }
+});
+
+// ------------------------------------------------------------------ PromoMag Image Picker sub-workflow
+const PICKER_WF = path.join(__dirname, '../../workflows/promomag/promomag-image-picker.json');
+const picker = JSON.parse(fs.readFileSync(PICKER_WF, 'utf8'));
+const runPicker = (name, { input = [], runData = {} } = {}) => {
+  const code = picker.nodes.find(n => n.name === name).parameters.jsCode;
+  const $ = (n) => ({
+    first: () => { const r = runData[n]; if (!r) throw new Error('node ' + n + ' has not run'); return { json: r[0] }; },
+    all: () => (runData[n] || []).map(j => ({ json: j }))
+  });
+  const items = input.map(j => ({ json: j }));
+  return new Function('$', '$input', 'URL', code)($, { all: () => items, first: () => items[0] }, undefined);
+};
+const noaa = { title: "NOAA Certifies The Metals Company's Deep-Sea Mining Application",
+  summary: '<p>NOAA has certified an application by The Metals Company to mine the deep seabed in the Pacific.</p>',
+  imageDescription: 'Vast expanse of the Pacific Ocean with a research vessel navigating the waters under a clear blue sky.',
+  userTerm: '', category: 'Environment' };
+const chat = (content) => ({ choices: [{ message: { content: typeof content === 'string' ? content : JSON.stringify(content) } }] });
+test('picker: input is cleaned and the planner gets title, summary, scene and user term', () => {
+  const p = runPicker('Prepare Picker Input', { input: [{ ...noaa, userTerm: 'Sea!' }] })[0].json;
+  assert.strictEqual(p.summary.startsWith('NOAA has certified'), true); assert.strictEqual(p.userTerm, 'sea');
+  assert.strictEqual(p.request.model, 'gpt-4o-mini'); assert.strictEqual(p.request.response_format.type, 'json_object');
+  assert.ok(p.request.messages[1].content.includes('USER TERM: sea'));
+});
+test('picker: planned searches are trimmed to 3 words; the owner\'s term is always searched', () => {
+  const prep = runPicker('Prepare Picker Input', { input: [{ ...noaa, userTerm: 'sea' }] })[0].json;
+  const items = runPicker('Build Search Items', { input: [chat({ queries: ['Deep Sea Mining Ship', 'ocean floor', 'deep sea mining ship'] })],
+    runData: { 'Prepare Picker Input': [prep] } }).map(x => x.json.query);
+  assert.deepStrictEqual(items, ['deep sea mining', 'ocean floor', 'sea']);
+});
+test('picker: planner down falls back to scene words (NOAA got "vast expanse pacific" before)', () => {
+  const prep = runPicker('Prepare Picker Input', { input: [noaa] })[0].json;
+  const items = runPicker('Build Search Items', { input: [{ error: { message: '429' } }], runData: { 'Prepare Picker Input': [prep] } });
+  assert.deepStrictEqual(items.map(x => x.json.query), ['pacific ocean research']); assert.strictEqual(items[0].json.plannedBy, 'fallback');
+});
+const hit = (id, tags) => ({ id, tags, largeImageURL: 'https://pixabay.com/get/' + id + '_1280.jpg', previewURL: 'https://cdn.pixabay.com/' + id + '_150.jpg' });
+test('picker: results are interleaved (best of each search first), de-duplicated and capped at 9', () => {
+  const prep = runPicker('Prepare Picker Input', { input: [noaa] })[0].json;
+  const searches = [{ query: 'deep sea mining' }, { query: 'ocean floor' }, { query: 'research ship' }];
+  const res = [{ hits: [hit(1, 'ship'), hit(2, 'sea'), hit(3, 'x'), hit(4, 'x')] }, { hits: [hit(2, 'sea'), hit(5, 'seabed'), hit(6, 'x'), hit(7, 'x')] },
+    { error: { message: 'timeout' } }];
+  const c = runPicker('Collect Candidates', { input: res, runData: { 'Prepare Picker Input': [prep], 'Build Search Items': searches } })[0].json;
+  assert.deepStrictEqual(c.candidates.map(x => x.id), [1, 2, 5, 3, 6, 4, 7]);
+  assert.strictEqual(c.candidates[2].query, 'ocean floor'); assert.strictEqual(c.hasCandidates, true);
+  const imgs = c.request.messages[1].content.filter(p => p.type === 'image_url');
+  assert.strictEqual(imgs.length, 7); assert.strictEqual(imgs[0].image_url.detail, 'low'); assert.ok(imgs[0].image_url.url.includes('cdn.pixabay.com'));
+  assert.strictEqual(c.request.model, 'gpt-4o'); assert.ok(/choice 0/.test(c.request.messages[0].content));
+  const none = runPicker('Collect Candidates', { input: [{ hits: [] }], runData: { 'Prepare Picker Input': [prep], 'Build Search Items': [{ query: 'x' }] } })[0].json;
+  assert.strictEqual(none.hasCandidates, false);
+});
+test('picker: the model\'s choice is used; 0 means none; failures fall back to the top result', () => {
+  const prep = runPicker('Prepare Picker Input', { input: [noaa] })[0].json;
+  const coll = { candidates: [{ n: 1, id: 1, query: 'a', tags: 't1', imageUrl: 'u1' }, { n: 2, id: 5, query: 'b', tags: 't2', imageUrl: 'u2' }], queries: ['a', 'b'], plannedBy: 'ai' };
+  const rd = { 'Collect Candidates': [coll], 'Prepare Picker Input': [prep] };
+  const two = runPicker('Finalise Pick', { input: [chat({ choice: 2, reason: 'Shows the seabed.' })], runData: rd })[0].json;
+  assert.deepStrictEqual([two.found, two.imageUrl, two.query, two.pickedBy, two.reason], [true, 'u2', 'b', 'ai', 'Shows the seabed.']);
+  const zero = runPicker('Finalise Pick', { input: [chat({ choice: 0, reason: 'All are beaches.' })], runData: rd })[0].json;
+  assert.deepStrictEqual([zero.found, zero.pickedBy], [false, 'ai-none']);
+  const failed = runPicker('Finalise Pick', { input: [{ error: { message: 'Invalid image URL' } }], runData: rd })[0].json;
+  assert.deepStrictEqual([failed.found, failed.imageUrl, failed.pickedBy], [true, 'u1', 'fallback']);
+  const odd = runPicker('Finalise Pick', { input: [chat({ choice: 7 })], runData: rd })[0].json;
+  assert.strictEqual(odd.imageUrl, 'u1');
+  const withTerm = runPicker('Finalise Pick', { input: [chat({ choice: 0 })],
+    runData: { ...rd, 'Prepare Picker Input': [{ ...prep, userTerm: 'sea' }] } })[0].json;
+  assert.strictEqual(withTerm.found, true, 'an owner request always gets an image');
+  const empty = runPicker('Finalise Pick', { input: [{ hasCandidates: false }], runData: { ...rd, 'Collect Candidates': [{ candidates: [], queries: ['zzz'] }] } })[0].json;
+  assert.deepStrictEqual([empty.found, empty.reason], [false, 'No Pixabay results for: zzz']);
+});
+test('picker wiring, error handling and no real key in git', () => {
+  const t = (src, i = 0) => ((picker.connections[src] || {}).main || [])[i].map(e => e.node);
+  assert.deepStrictEqual(t('Called by PromoMag'), ['Prepare Picker Input']);
+  assert.deepStrictEqual(t('Plan Searches'), ['Build Search Items']);
+  assert.deepStrictEqual(t('Search Pixabay'), ['Collect Candidates']);
+  assert.deepStrictEqual(t('Any Candidates?', 0), ['Pick Best Image']);
+  assert.deepStrictEqual(t('Any Candidates?', 1), ['Finalise Pick']);
+  assert.deepStrictEqual(t('Pick Best Image'), ['Finalise Pick']);
+  for (const n of ['Plan Searches', 'Search Pixabay', 'Pick Best Image']) {
+    const x = picker.nodes.find(v => v.name === n);
+    assert.strictEqual(x.onError, 'continueRegularOutput', n); assert.ok(x.retryOnFail, n);
+  }
+  assert.ok(picker.nodes.find(v => v.name === 'Search Pixabay').parameters.url.includes('key=REDACTED_API_KEY'));
+  const v23Ref = node('Pick Image').parameters.workflowId.value;
+  const swapRef = JSON.parse(fs.readFileSync(SWAP_WF, 'utf8')).nodes.find(n => n.name === 'Pick Image').parameters.workflowId.value;
+  assert.strictEqual(v23Ref, swapRef);
+  if (picker.id) assert.strictEqual(v23Ref, picker.id, 'callers point at the picker workflow');
 });
 
 // ------------------------------------------------------------------ Image Swap sub-workflow
@@ -460,29 +610,49 @@ const runSwap = (name, { input = [], runData = {}, staticData = {} } = {}) => {
   return new Function('$', '$input', '$getWorkflowStaticData', 'URL', code)($, { all: () => items, first: () => items[0] }, () => staticData, undefined);
 };
 const recent = { body: [
-  { id: 2491, status: 'publish', title: { rendered: 'UK Accuses Russia of Cyberattack on Energy Sector, Sanctions FSB Center 16' }, featured_media: 2490 },
+  { id: 2491, status: 'publish', title: { rendered: 'UK Accuses Russia of Cyberattack on Energy Sector, Sanctions FSB Center 16' }, featured_media: 2490, excerpt: { rendered: '<p>The UK accused Russia&#8217;s FSB.</p>' } },
   { id: 2488, status: 'publish', title: { rendered: 'Gotye Sues Doechii for $10 Million Over Sample Dispute' }, featured_media: 2487 },
   { id: 2483, status: 'publish', title: { rendered: 'Trump Signs Memo to Enhance Cybersecurity with AI' }, featured_media: 2482 }] };
-const hits = { hits: [{ largeImageURL: 'https://pixabay.com/x.jpg' }] };
-test('image swap: filler words stripped and targets passed through', () => {
+test('image swap: filler words stripped, targets passed through, no term needed', () => {
   const r = runSwap('Normalise Request', { input: [{ chatId: 1, query: 'change to cyber', imageTitleHint: 'trump' }] })[0].json;
   assert.strictEqual(r.query, 'cyber'); assert.strictEqual(r.titleHint, 'trump'); assert.strictEqual(r.valid, true);
+  const e = runSwap('Normalise Request', { input: [{ chatId: 1, query: '', imageTitleHint: 'noaa' }] })[0].json;
+  assert.strictEqual(e.valid, true); assert.strictEqual(e.query, '');
 });
-test('image swap: title hint picks the matching post, not the newest', () => {
-  const c = runSwap('Prepare Candidate', { input: [hits], runData: { 'Normalise Request': [[{ chatId: 1, query: 'trump', valid: true, titleHint: 'trump memo' }]], 'Fetch Latest Post': [[recent]] } })[0].json;
-  assert.strictEqual(c.ok, true); assert.strictEqual(c.postId, 2483); assert.ok(/Trump Signs Memo/.test(c.postTitle));
+test('image swap: title hint picks the matching post and hands it to the picker', () => {
+  const c = runSwap('Select Post', { input: [recent], runData: { 'Normalise Request': [[{ chatId: 1, query: 'sea', titleHint: 'russia' }]] } })[0].json;
+  assert.strictEqual(c.ok, true); assert.strictEqual(c.postId, 2491); assert.strictEqual(c.title, c.postTitle);
+  assert.strictEqual(c.summary, "The UK accused Russia's FSB."); assert.strictEqual(c.userTerm, 'sea');
 });
-test('image swap: no hint takes the newest; an unmatched hint says so', () => {
-  const c = runSwap('Prepare Candidate', { input: [hits], runData: { 'Normalise Request': [[{ chatId: 1, query: 'x', valid: true, titleHint: '' }]], 'Fetch Latest Post': [[recent]] } })[0].json;
-  assert.strictEqual(c.postId, 2491);
-  const d = runSwap('Prepare Candidate', { input: [hits], runData: { 'Normalise Request': [[{ chatId: 1, query: 'x', valid: true, titleHint: 'banana' }]], 'Fetch Latest Post': [[recent]] } })[0].json;
+test('image swap: no hint takes the newest; an unmatched hint says so; a post ID reads that post', () => {
+  assert.strictEqual(runSwap('Select Post', { input: [recent], runData: { 'Normalise Request': [[{ chatId: 1, query: '', titleHint: '' }]] } })[0].json.postId, 2491);
+  const d = runSwap('Select Post', { input: [recent], runData: { 'Normalise Request': [[{ chatId: 1, query: 'x', titleHint: 'banana' }]] } })[0].json;
   assert.strictEqual(d.ok, false); assert.ok(/No recent post has "banana"/.test(d.reason));
-});
-test('image swap: a post ID fetches that post', () => {
   assert.ok(/posts\/' \+ \$json\.postId/.test(swap.nodes.find(n => n.name === 'Fetch Latest Post').parameters.url));
-  const c = runSwap('Prepare Candidate', { input: [hits], runData: { 'Normalise Request': [[{ chatId: 1, query: 'x', valid: true, postId: 2483, titleHint: '' }]],
-    'Fetch Latest Post': [[{ body: recent.body[2] }]] } })[0].json;
-  assert.strictEqual(c.postId, 2483);
+  assert.ok(swap.nodes.find(n => n.name === 'Fetch Latest Post').parameters.url.includes('excerpt'));
+  const p = runSwap('Select Post', { input: [{ body: recent.body[2] }], runData: { 'Normalise Request': [[{ chatId: 1, query: '', postId: 2483, titleHint: '' }]] } })[0].json;
+  assert.strictEqual(p.postId, 2483);
+});
+test('image swap: the picker\'s image is offered with its reason; no image explains why', () => {
+  const post = { ok: true, chatId: 1, postId: 2502, postTitle: 'NOAA Certifies Deep-Sea Mining', postStatus: 'publish', previousMediaId: 2501 };
+  const sd = {};
+  const c = runSwap('Prepare Candidate', { input: [{ found: true, imageUrl: 'https://pixabay.com/a.jpg', query: 'deep sea', reason: 'Shows the seabed.' }],
+    runData: { 'Select Post': [[post]] }, staticData: sd })[0].json;
+  assert.deepStrictEqual([c.ok, c.postId, c.imageUrl, c.why, c.query], [true, 2502, 'https://pixabay.com/a.jpg', 'Shows the seabed.', 'deep sea']);
+  assert.strictEqual(sd.imageSwapToken_1, c.confirmToken);
+  const n = runSwap('Prepare Candidate', { input: [{ found: false, reason: 'All the photos were beaches.' }], runData: { 'Select Post': [[post]] } })[0].json;
+  assert.strictEqual(n.ok, false); assert.ok(/beaches/.test(n.reason) && /for 2502/.test(n.reason));
+  assert.strictEqual(runSwap('Prepare Candidate', { input: [{ error: { message: 'x' } }], runData: { 'Select Post': [[post]] } })[0].json.ok, false);
+});
+test('image swap wiring: post first, then the picker; no Pixabay call of its own', () => {
+  const t = (src, i = 0) => ((swap.connections[src] || {}).main || [])[i].map(e => e.node);
+  assert.deepStrictEqual(t('Fetch Latest Post'), ['Select Post']);
+  assert.deepStrictEqual(t('Post Found?', 0), ['Pick Image']);
+  assert.deepStrictEqual(t('Post Found?', 1), ['Send No Candidate']);
+  assert.deepStrictEqual(t('Pick Image'), ['Prepare Candidate']);
+  assert.ok(!swap.nodes.some(n => n.name === 'Fetch Pixabay'));
+  const names = new Set(swap.nodes.map(n => n.name));
+  for (const [s, c] of Object.entries(swap.connections)) { assert.ok(names.has(s), s); for (const outs of Object.values(c)) for (const o of outs) for (const e of o || []) assert.ok(names.has(e.node), s + ' -> ' + e.node); }
 });
 
 // ------------------------------------------------------------------ Wiring
