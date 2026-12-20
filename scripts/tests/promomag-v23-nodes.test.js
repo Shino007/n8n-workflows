@@ -542,7 +542,15 @@ test('picker: planned searches are trimmed to 3 words; the owner\'s term is alwa
   const prep = runPicker('Prepare Picker Input', { input: [{ ...noaa, userTerm: 'sea' }] })[0].json;
   const items = runPicker('Build Search Items', { input: [chat({ queries: ['Deep Sea Mining Ship', 'ocean floor', 'deep sea mining ship'] })],
     runData: { 'Prepare Picker Input': [prep] } }).map(x => x.json.query);
-  assert.deepStrictEqual(items, ['deep sea mining', 'ocean floor', 'sea']);
+  assert.deepStrictEqual(items, ['deep sea mining', 'sea']);
+});
+test('picker: with an owner term, only photos from searches containing it are offered', () => {
+  const prep = runPicker('Prepare Picker Input', { input: [{ ...noaa, userTerm: 'sea' }] })[0].json;
+  const h = (id) => ({ id, tags: 't', largeImageURL: 'https://pixabay.com/' + id + '.jpg', previewURL: 'https://cdn.pixabay.com/' + id + '.jpg' });
+  const c = runPicker('Collect Candidates', { input: [{ hits: [h(1)] }, { hits: [h(2), h(3)] }],
+    runData: { 'Prepare Picker Input': [prep], 'Build Search Items': [{ query: 'polymetallic nodules' }, { query: 'deep sea' }] } })[0].json;
+  assert.deepStrictEqual(c.candidates.map(x => x.id), [2, 3]);
+  assert.ok(/identifiable person/.test(c.request.messages[0].content) && /foreign banknotes/.test(c.request.messages[0].content));
 });
 test('picker: planner down falls back to scene words (NOAA got "vast expanse pacific" before)', () => {
   const prep = runPicker('Prepare Picker Input', { input: [noaa] })[0].json;
